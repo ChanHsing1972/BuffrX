@@ -1,0 +1,78 @@
+
+name: Build BuffrX
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "源码对应的版本号"
+        required: true
+        default: "0.6.1"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: 拉取源码
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: 缓存编译依赖
+        uses: actions/cache@v4
+        with:
+          path: |
+            work/toolchain
+            work/cargo/registry
+          key: buffrx-${{ runner.os }}-${{ hashFiles('tools/bootstrap-toolchain.ps1', 'tools/bootstrap-rust.ps1', '**/Cargo.lock') }}
+
+      - name: 准备编译环境
+        shell: powershell
+        run: |
+          ./tools/bootstrap-toolchain.ps1
+          ./tools/bootstrap-rust.ps1
+          ./tools/prepare-runtime.ps1
+          ./tools/prepare-headers.ps1
+
+      - name: 构建 React 界面
+        shell: powershell
+        run: |
+          npm ci --prefix ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix ui run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 编译 BuffrX
+        shell: powershell
+        run: |
+          ./tools/build.ps1 -AutoUpdate:$false
+
+      - name: 打包便携版
+        shell: powershell
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid version"
+          }
+          ./tools/package.ps1 -Version $env:PACKAGE_VERSION
+
+      - name: 上传编译产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: BuffrX-Windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
