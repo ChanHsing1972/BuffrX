@@ -668,9 +668,23 @@ async function main() {
   const visualEdge = () => liveMode && displayedLiveEdge !== undefined
     ? Math.max(displayedLiveEdge, selection ? clipEdge : 0)
     : liveEdge()
+  const localizeFootageAge = (age: string) => {
+    if (age === 'NOW') return t('NOW')
+    const beforeEnd = age.endsWith(' BEFORE END')
+    const suffix = beforeEnd ? ' BEFORE END' : ' AGO'
+    if (!age.endsWith(suffix)) return age
+    const span = age.slice(0, -suffix.length).replace(/(\d+) (HR|MIN|SEC)/g, (_match, count: string, unit: string) => {
+      switch (unit) {
+        case 'HR': return tf('{0} HR', { 0: count })
+        case 'MIN': return tf('{0} MIN', { 0: count })
+        default: return tf('{0} SEC', { 0: count })
+      }
+    })
+    return tf(beforeEnd ? '{0} BEFORE END' : '{0} AGO', { 0: span })
+  }
   const ageAt = (at: number) => {
     const summary = knownSessions.find((entry) => entry.id === session?.id)
-    return footageAge(Date.now(), summary?.startedAt ?? 0, at, Math.max(hi(), player.loaded()?.endMs ?? 0))
+    return localizeFootageAge(footageAge(Date.now(), summary?.startedAt ?? 0, at, Math.max(hi(), player.loaded()?.endMs ?? 0)))
   }
   // Show the available span only; true gaps between recorded chunks remain visible.
   const view = (): View => viewFor(zoom, frozenView, defaultView(lo(), visualEdge(), windowMs))

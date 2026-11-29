@@ -2090,6 +2090,7 @@ void draw_history(ViewEnv& env, ImVec2 size) {
         case ActionKind::edit: icon = "scissors"; what = "Edit saved"; tint = pal().ink; break;
         case ActionKind::received: icon = "share"; what = "Clip received"; tint = pal().ink; break;
       }
+      const std::string what_text = i18n::tr(what);
       const float glyph = px(14), cy = pos.y + row_h / 2;
       const ImVec2 icon_at(pos.x + px(6), cy - glyph / 2);
       if (action.kind == ActionKind::record_start) {
@@ -2108,10 +2109,10 @@ void draw_history(ViewEnv& env, ImVec2 size) {
       const float tx = pos.x + px(30), right = max.x - px(6) - when_w - px(10);
       draw->PushClipRect(ImVec2(tx, pos.y), ImVec2(right, max.y), true);
       ImFont* body = fonts().body;
-      draw->AddText(body, body->LegacySize, ImVec2(tx, cy - body->LegacySize / 2), pal().ink, what);
+      draw->AddText(body, body->LegacySize, ImVec2(tx, cy - body->LegacySize / 2), pal().ink, what_text.c_str());
       // The length only where it fits whole: a cut "(1S" reads as a mistake.
-      if (!detail.empty() && tx + text_width(body, what) + px(8) + text_width(fonts().small, detail) <= right) {
-        draw->AddText(fonts().small, fonts().small->LegacySize, ImVec2(tx + text_width(body, what) + px(8), cy - fonts().small->LegacySize / 2),
+      if (!detail.empty() && tx + text_width(body, what_text) + px(8) + text_width(fonts().small, detail) <= right) {
+        draw->AddText(fonts().small, fonts().small->LegacySize, ImVec2(tx + text_width(body, what_text) + px(8), cy - fonts().small->LegacySize / 2),
                       action.file.empty() ? pal().rec : pal().muted, detail.c_str());
       }
       draw->PopClipRect();

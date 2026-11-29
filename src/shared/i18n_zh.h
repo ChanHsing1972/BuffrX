@@ -71,6 +71,7 @@ namespace bx::i18n
 
       // ---------------------------------------------------------------- settings sections
       {"Capture", "捕获"},
+      {"Display Capture", "屏幕捕获"},
       {"Video", "视频"},
       {"Audio", "音频"},
       {"Profiles", "方案"},

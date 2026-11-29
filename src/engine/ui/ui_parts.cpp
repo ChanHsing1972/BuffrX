@@ -599,7 +599,9 @@ void titlebar(ViewEnv& env, const std::string& title, const std::function<void()
     if (on && perf) {
       total = text_width(fonts().strong, perf_label);
     } else if (on) {
-      target = capture["target"].as_string();
+      const std::string raw_target = capture["target"].as_string();
+      target = raw_target;
+      if (raw_target == "Display Capture") target = i18n::tr("Display Capture");
       resolution = std::to_string(capture["width"].as_int()) + " x " + std::to_string(capture["height"].as_int());
       rate = std::to_string(capture["fps"].as_int()) + " FPS";
       const float res_w = text_width(small, resolution), fps_w = text_width(small, rate), name_w = target.empty() ? 0.0f : text_width(fonts().strong, target);
