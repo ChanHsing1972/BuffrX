@@ -18,6 +18,7 @@ import { Button, IconButton, Slider, Spinner } from '../components/ui'
 import { engine, type MediaItem, type TimelineFootage } from '../lib/api'
 import { mediaUrl, onShell, shell, transport } from '../lib/bridge'
 import { duration, stem } from '../lib/format'
+import { t, tf } from '../lib/i18n'
 import { runEngine } from '../lib/media'
 import { ambientDue, chromeShouldHide, clampSeek, previewCommand, proxyStep, wheelSeek, type PreviewCommand } from '../lib/preview'
 import { attempt, toast } from '../lib/store'
@@ -130,7 +131,7 @@ function TopChrome({ name, temporary, counter, actions, hidden, onHover, onActiv
         onPointerLeave={() => onHover(false)}
         onPointerMove={onActivity}
       >
-        {temporary && <span className="preview-chip preview-chip-quiet">temporary</span>}
+        {temporary && <span className="preview-chip preview-chip-quiet">{t('temporary')}</span>}
         <span className="preview-name" title={name}>{name}</span>
         {counter && <span className="preview-count">{counter}</span>}
       </div>
@@ -182,9 +183,9 @@ function Transport({ playing, at, span, onToggle, onSeek, onSkip, volume, muted,
       onPointerLeave={() => onHover(false)}
       onPointerMove={onActivity}
     >
-      <IconButton icon="rewind" label="Back 5 seconds" onPress={() => onSkip(-5000)} />
-      <IconButton icon={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} className="preview-play" onPress={onToggle} instant />
-      <IconButton icon="forward" label="Forward 5 seconds" onPress={() => onSkip(5000)} />
+      <IconButton icon="rewind" label={t('Back 5 seconds')} onPress={() => onSkip(-5000)} />
+      <IconButton icon={playing ? 'pause' : 'play'} label={playing ? t('Pause') : t('Play')} className="preview-play" onPress={onToggle} instant />
+      <IconButton icon="forward" label={t('Forward 5 seconds')} onPress={() => onSkip(5000)} />
       <span className="preview-time">
         <span className="text-ink">{duration(position / 1000)}</span>
         <span className="text-muted"> / {duration(span / 1000)}</span>
@@ -200,7 +201,7 @@ function Transport({ playing, at, span, onToggle, onSeek, onSkip, volume, muted,
         <Slider
           className="preview-seek"
           instant
-          label="Seek"
+          label={t('Seek')}
           value={position}
           min={0}
           max={Math.max(1, span)}
@@ -217,12 +218,12 @@ function Transport({ playing, at, span, onToggle, onSeek, onSkip, volume, muted,
       </div>
       <IconButton
         icon={muted || volume <= 0 ? 'speakerOff' : 'speaker'}
-        label={muted ? 'Unmute' : 'Mute'}
+        label={muted ? t('Unmute') : t('Mute')}
         onPress={onMute}
       />
       <Slider
         className="preview-volume"
-        label="Volume"
+        label={t('Volume')}
         value={muted ? 0 : Math.round(volume * 100)}
         min={0}
         max={100}
@@ -232,7 +233,7 @@ function Transport({ playing, at, span, onToggle, onSeek, onSkip, volume, muted,
       />
       {!embedded && <IconButton
         icon={fullscreen ? 'compact' : 'expand'}
-        label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+        label={fullscreen ? t('Exit fullscreen') : t('Fullscreen')}
         onPress={onFullscreen}
       />}
     </div>
@@ -562,7 +563,7 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
         <button
           type="button"
           className="preview-pause"
-          aria-label="Play"
+          aria-label={t('Play')}
           onClick={(event) => {
             event.stopPropagation()
             toggle()
@@ -575,13 +576,13 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
       {kind === 'clip' && step === 'prepare' && preparing && !broken && (
         <div className="preview-prepare preview-glass">
           <Spinner />
-          <span>Preparing preview… {Math.round(progress * 100)}%</span>
+          <span>{tf('Preparing preview… {0}%', { 0: Math.round(progress * 100) })}</span>
         </div>
       )}
       {kind === 'clip' && step === 'wait' && !broken && (
         <div className="preview-prepare preview-glass">
           <Spinner />
-          <span>Reading the file…</span>
+          <span>{t('Reading the file…')}</span>
         </div>
       )}
       {embedded && kind === 'clip' && !ready && !broken && !preparing && (
@@ -592,8 +593,8 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
         </div>
       )}
       {broken && (
-        <Notice action={<Button icon="external" onPress={() => void attempt('The file did not open', () => engine.open(item(path)))}>Open in the default app</Button>}>
-          {proxyError ? 'This file could not be prepared for the preview.' : 'This file could not be shown here.'}
+        <Notice action={<Button icon="external" onPress={() => void attempt(t('The file did not open'), () => engine.open(item(path)))}>{t('Open in the default app')}</Button>}>
+          {proxyError ? t('This file could not be prepared for the preview.') : t('This file could not be shown here.')}
         </Notice>
       )}
       <TopChrome
@@ -612,7 +613,7 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
         <>
           <button
             type="button"
-            aria-label="Previous"
+            aria-label={t('Previous')}
             data-hidden={hiddenChrome}
             onClick={() => onStep(-1)}
             className="preview-glass preview-nav preview-nav-left"
@@ -621,7 +622,7 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
           </button>
           <button
             type="button"
-            aria-label="Next"
+            aria-label={t('Next')}
             data-hidden={hiddenChrome}
             onClick={() => onStep(1)}
             className="preview-glass preview-nav preview-nav-right"
@@ -854,17 +855,17 @@ function SessionView({ id, fullscreen, onFullscreen }: { id: string; fullscreen:
   const trim = () => {
     void (async () => {
       if (fullscreen) await onFullscreen(false)
-      await attempt('The Timeline did not open', () => engine.openTimeline(id))
+      await attempt(t('The Timeline did not open'), () => engine.openTimeline(id))
     })()
   }
 
   const actions = (
     <>
-      <Button variant="primary" icon="scissors" onPress={trim}>Trim</Button>
-      <IconButton icon="folder" label="Show the footage in its folder" onPress={() => void attempt('The folder did not open', () => engine.timelineFolder(id))} />
+      <Button variant="primary" icon="scissors" onPress={trim}>{t('Trim')}</Button>
+      <IconButton icon="folder" label={t('Show the footage in its folder')} onPress={() => void attempt(t('The folder did not open'), () => engine.timelineFolder(id))} />
     </>
   )
-  const status = state === 'buffering' ? 'Loading…' : state === 'codec' ? 'Windows cannot decode this here' : state === 'error' ? 'The footage stopped playing' : ''
+  const status = state === 'buffering' ? t('Loading…') : state === 'codec' ? t('Windows cannot decode this here') : state === 'error' ? t('The footage stopped playing') : ''
 
   return (
     <div className="preview-root" data-idle={chrome.hidden && playing} onPointerMove={chrome.reveal}>
@@ -894,7 +895,7 @@ function SessionView({ id, fullscreen, onFullscreen }: { id: string; fullscreen:
         <button
           type="button"
           className="preview-pause"
-          aria-label="Play"
+          aria-label={t('Play')}
           onClick={(event) => {
             event.stopPropagation()
             toggle()
@@ -904,16 +905,16 @@ function SessionView({ id, fullscreen, onFullscreen }: { id: string; fullscreen:
           <Icon name="play" size={22} />
         </button>
       )}
-      {!footage && !error && <div className="preview-notice preview-glass">Reading the footage…</div>}
+      {!footage && !error && <div className="preview-notice preview-glass">{t('Reading the footage…')}</div>}
       {error && <Notice>{error}</Notice>}
       {gone && (
         <Notice>
-          This footage has expired.
-          <div className="mt-2 text-[13px]">The Timeline keeps footage for a while, then lets it go.</div>
+          {t('This footage has expired.')}
+          <div className="mt-2 text-[13px]">{t('The Timeline keeps footage for a while, then lets it go.')}</div>
         </Notice>
       )}
       <TopChrome
-        name={footage?.title || 'Timeline'}
+        name={footage?.title || t('Timeline')}
         temporary
         actions={actions}
         hidden={chrome.hidden}
@@ -1054,7 +1055,7 @@ export function Preview({ onEdit }: { onEdit: (files: string[]) => void }) {
         <div className="preview-scrim" aria-hidden />
         <Frame />
         <TopChrome
-          name="preview"
+          name={t('preview')}
           hidden={false}
           onHover={() => undefined}
           onActivity={() => undefined}
@@ -1062,7 +1063,7 @@ export function Preview({ onEdit }: { onEdit: (files: string[]) => void }) {
             if (!fullscreen) void titlebarMouseDown(event, false)
           }}
         />
-        <div className="preview-notice preview-glass">Nothing to preview.</div>
+        <div className="preview-notice preview-glass">{t('Nothing to preview.')}</div>
       </div>
     )
   }
@@ -1074,20 +1075,20 @@ export function Preview({ onEdit }: { onEdit: (files: string[]) => void }) {
         icon="scissors"
         onPress={() => void edit([path])}
       >
-        {current.kind === 'clip' ? 'Trim' : 'Edit'}
+        {current.kind === 'clip' ? t('Trim') : t('Edit')}
       </Button>
       <IconButton
         icon="share"
-        label="Share (opens in the BuffrX panel)"
-        onPress={() => void attempt('The share sheet did not open', () => engine.share(path))}
+        label={t('Share (opens in the BuffrX panel)')}
+        onPress={() => void attempt(t('The share sheet did not open'), () => engine.share(path))}
       />
       <IconButton
         icon="copy"
-        label="Copy to clipboard"
-        onPress={() => void attempt('Not copied', () => engine.copy([path])).then((r) => r !== undefined && toast('success', current.kind === 'clip' ? 'Clip copied' : 'Image copied', 'Paste it into Discord, a chat or a folder'))}
+        label={t('Copy to clipboard')}
+        onPress={() => void attempt(t('Not copied'), () => engine.copy([path])).then((r) => r !== undefined && toast('success', current.kind === 'clip' ? t('Clip copied') : t('Image copied'), t('Paste it into Discord, a chat or a folder')))}
       />
-      <IconButton icon="folder" label="Show in folder" onPress={() => void attempt('The folder did not open', () => engine.reveal(current))} />
-      <IconButton icon="external" label="Open in the default app" onPress={() => void attempt('The file did not open', () => engine.open(current))} />
+      <IconButton icon="folder" label={t('Show in folder')} onPress={() => void attempt(t('The folder did not open'), () => engine.reveal(current))} />
+      <IconButton icon="external" label={t('Open in the default app')} onPress={() => void attempt(t('The file did not open'), () => engine.open(current))} />
     </>
   )
 

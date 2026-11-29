@@ -90,7 +90,7 @@ body {
      overlay does. Its own ground colour shows until the first copy arrives, or where there is none. */
   background: var(--bx-ground);
   color: var(--bx-fg);
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-family: 'JetBrains Mono', 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans SC', ui-monospace, monospace;
   font-size: 13px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;

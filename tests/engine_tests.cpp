@@ -49,6 +49,7 @@ static std::string source_root() {
 }
 
 #include "../src/shared/files.h"
+#include "../src/shared/i18n.h"
 #include "../src/engine/benchmark.h"
 #include "../src/engine/audio_meter.h"
 #include "../src/engine/audio_health.h"
@@ -13171,12 +13172,34 @@ int test_audio_source_controls();
 int test_audio_watch_model();
 int test_audio_auto();
 
+void test_i18n() {
+  using namespace bx::i18n;
+  // English is the key: with the dictionary off, a call is the string it was given, and that is what a
+  // new upstream string shows until it is translated.
+  set("en");
+  check(!chinese() && std::string(tr("Language")) == "Language", "English returns its own key");
+  // Chinese resolves through the table; a placeholder pattern keeps its argument and may reorder it.
+  set("zh-CN");
+  check(chinese(), "zh-CN resolves to Chinese");
+  check(std::string(tr("Language")) != "Language", "a translated key differs from its English key");
+  check(std::string(tr("A string no dictionary has")) == "A string no dictionary has", "an unknown key falls back to English");
+  const std::string display = trf("Display {0}", {std::string("3")});
+  check(display.find("3") != std::string::npos && display != "Display 3", "a placeholder is replaced in the translation");
+  check(!glyphs().empty(), "the Chinese dictionary reports the glyphs the atlas must carry");
+  // "auto" follows Windows, and the setting round-trips as the stored spelling.
+  set("auto");
+  check(std::string(setting()) == "auto", "auto is stored as auto");
+  set("en");
+  check(std::string(code()) == "en" && std::string(setting()) == "en", "the resolved and stored languages agree");
+}
+
 int main() {
   char helper_mode[32] = {};
   const DWORD helper_length = GetEnvironmentVariableA("BUFFRX_LINK_TEST_HELPER", helper_mode, sizeof(helper_mode));
   if (helper_length > 0 && helper_length < sizeof(helper_mode)) return link_test_helper(helper_mode);
   std::printf("BuffrX engine tests\n");
   remove_tree(temp_directory());
+  test_i18n();
   test_json();
   test_config();
   test_config_change_bits();

@@ -11,6 +11,7 @@ import { engine, type MediaItem } from '../lib/api'
 import { onEngine } from '../lib/bridge'
 import { simpleTitle, stampOf, stampText } from '../lib/clip_label'
 import { bytes, duration, stem } from '../lib/format'
+import { t, tf } from '../lib/i18n'
 import { type SequenceClip } from '../lib/sequence'
 import { attempt, toast } from '../lib/store'
 
@@ -155,8 +156,8 @@ function LibraryRow({ item, state, returnable = false, fresh = false, onPress, o
       <Thumb item={item} className="h-[42px] w-[74px] shrink-0 border border-line" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] font-bold leading-tight">{simpleTitle(item.name)}</span>
-        <span className={clsx('num block truncate text-[12px] leading-snug', quiet)}>{state === 'reading' ? 'Reading…' : made ? stampText(made) : ''}</span>
-        <span className={clsx('num block truncate text-[12px] leading-snug', quiet)}>{state === 'added' ? (returnable ? 'Open the sequence' : 'In the sequence') : state === 'open' ? 'Editing' : figures}</span>
+        <span className={clsx('num block truncate text-[12px] leading-snug', quiet)}>{state === 'reading' ? t('Reading…') : made ? stampText(made) : ''}</span>
+        <span className={clsx('num block truncate text-[12px] leading-snug', quiet)}>{state === 'added' ? (returnable ? t('Open the sequence') : t('In the sequence')) : state === 'open' ? t('Editing') : figures}</span>
       </span>
       {/* G1: the reading spinner and the check swap with a cross-fade (the wrapper is keyed by the state). */}
       <span key={state} className="bx-swap inline-grid shrink-0">
@@ -213,29 +214,29 @@ export function LibraryRail({ taken, loading, warning, openShot, onAdd, onReturn
     const locked = inUse(item)
     const added = taken.has(item.file.toLowerCase())
     return [
-      { id: 'use', label: item.kind === 'clip' ? (added ? 'Open the sequence' : 'Add to the sequence') : 'Open in the editor', onAction: () => (added ? onReturn() : onAdd([item.file])) },
-      ...(added ? [{ id: 'unuse', label: 'Remove from the sequence', onAction: () => onRemove(item.file) }] : []),
-      { id: 'reveal', label: 'Show in folder', onAction: () => void attempt('The folder did not open', () => engine.reveal(item)) },
-      { id: 'copy', label: 'Copy', onAction: () => void attempt('Not copied', () => engine.copy([item.file])).then((r) => r !== undefined && toast('success', item.kind === 'clip' ? 'Clip copied' : 'Image copied', 'Paste it into Discord, a chat or a folder')) },
-      { id: 'share', label: 'Share', onAction: () => void attempt('The share sheet did not open', () => engine.share(item.file)) },
-      { id: 'rename', label: 'Rename', isDisabled: locked, onAction: () => setRenaming({ item, value: stem(item.file) }) },
-      { id: 'delete', label: 'Delete', isDisabled: locked, onAction: () => setDeleting(item) },
+      { id: 'use', label: item.kind === 'clip' ? (added ? t('Open the sequence') : t('Add to the sequence')) : t('Open in the editor'), onAction: () => (added ? onReturn() : onAdd([item.file])) },
+      ...(added ? [{ id: 'unuse', label: t('Remove from the sequence'), onAction: () => onRemove(item.file) }] : []),
+      { id: 'reveal', label: t('Show in folder'), onAction: () => void attempt(t('The folder did not open'), () => engine.reveal(item)) },
+      { id: 'copy', label: t('Copy'), onAction: () => void attempt(t('Not copied'), () => engine.copy([item.file])).then((r) => r !== undefined && toast('success', item.kind === 'clip' ? t('Clip copied') : t('Image copied'), t('Paste it into Discord, a chat or a folder'))) },
+      { id: 'share', label: t('Share'), onAction: () => void attempt(t('The share sheet did not open'), () => engine.share(item.file)) },
+      { id: 'rename', label: t('Rename'), isDisabled: locked, onAction: () => setRenaming({ item, value: stem(item.file) }) },
+      { id: 'delete', label: t('Delete'), isDisabled: locked, onAction: () => setDeleting(item) },
     ]
   })()
   const rename = async () => {
     const entry = renaming
     setRenaming(null)
     if (!entry || !entry.value.trim() || entry.value.trim() === stem(entry.item.file)) return
-    const done = await attempt('The file was not renamed', () => engine.rename(entry.item, entry.value.trim()))
+    const done = await attempt(t('The file was not renamed'), () => engine.rename(entry.item, entry.value.trim()))
     if (done !== undefined) void engine.notifyLibrary().catch(() => undefined)
   }
   const remove = async () => {
     const item = deleting
     setDeleting(null)
     if (!item) return
-    const done = await attempt('The file was not deleted', () => engine.trash(item))
+    const done = await attempt(t('The file was not deleted'), () => engine.trash(item))
     if (done !== undefined) {
-      toast('success', 'Moved to the Recycle Bin', simpleTitle(item.name))
+      toast('success', t('Moved to the Recycle Bin'), simpleTitle(item.name))
       void engine.notifyLibrary().catch(() => undefined)
     }
   }
@@ -243,12 +244,12 @@ export function LibraryRail({ taken, loading, warning, openShot, onAdd, onReturn
     <div className="area-rail flex min-h-0 flex-col gap-2">
       <aside className="pane flex min-h-0 flex-[3] flex-col">
         <div className="flex h-9 shrink-0 items-center justify-between px-2">
-          <div className="flex items-center gap-2"><h3 className="text-[13px] text-muted">Clips</h3><span className="num bg-raised px-1.5 text-[13px] font-bold leading-[20px] text-accent">{clips?.length ?? 0}</span></div>
-          <Button variant="ghost" icon="folder" className="h-6" title="Choose video files or pictures from your computer" onPress={onBrowse}>Browse</Button>
+          <div className="flex items-center gap-2"><h3 className="text-[13px] text-muted">{t('Clips')}</h3><span className="num bg-raised px-1.5 text-[13px] font-bold leading-[20px] text-accent">{clips?.length ?? 0}</span></div>
+          <Button variant="ghost" icon="folder" className="h-6" title={t('Choose video files or pictures from your computer')} onPress={onBrowse}>{t('Browse')}</Button>
         </div>
         <div className="min-h-0 flex-1 select-none overflow-y-auto px-2 pb-2">
           {clips === null && <div className="grid h-[80px] place-items-center"><Spinner size={16} /></div>}
-          {clips?.length === 0 && <p className="px-1 pt-2 text-[13px] leading-relaxed text-faint">No clips yet.</p>}
+          {clips?.length === 0 && <p className="px-1 pt-2 text-[13px] leading-relaxed text-faint">{t('No clips yet.')}</p>}
           {clips?.map((item) => {
             const key = item.file.toLowerCase()
             const state: RowState = taken.has(key) ? 'added' : reading.has(key) ? 'reading' : 'idle'
@@ -260,12 +261,12 @@ export function LibraryRail({ taken, loading, warning, openShot, onAdd, onReturn
 
       <aside className="pane flex min-h-0 flex-[2] flex-col">
         <div className="flex h-9 shrink-0 items-center gap-2 px-2">
-          <h3 className="text-[13px] text-muted">Screenshots</h3>
+          <h3 className="text-[13px] text-muted">{t('Screenshots')}</h3>
           <span className="num bg-raised px-1.5 text-[13px] font-bold leading-[20px] text-accent">{shots?.length ?? 0}</span>
         </div>
         <div className="min-h-0 flex-1 select-none overflow-y-auto px-2 pb-2">
           {shots === null && <div className="grid h-[60px] place-items-center"><Spinner size={16} /></div>}
-          {shots?.length === 0 && <p className="px-1 text-[13px] leading-relaxed text-faint">No screenshots yet.</p>}
+          {shots?.length === 0 && <p className="px-1 text-[13px] leading-relaxed text-faint">{t('No screenshots yet.')}</p>}
           {shots?.map((item) => {
             const key = item.file.toLowerCase()
             const state: RowState = key === open ? 'open' : reading.has(key) ? 'reading' : 'idle'
@@ -274,22 +275,22 @@ export function LibraryRail({ taken, loading, warning, openShot, onAdd, onReturn
         </div>
       </aside>
 
-      <ContextMenu at={menu ? { x: menu.x, y: menu.y } : null} label={menu ? `Actions for ${simpleTitle(menu.item.name)}` : 'File'} items={menuItems} onClose={() => setMenu(null)} />
+      <ContextMenu at={menu ? { x: menu.x, y: menu.y } : null} label={menu ? tf('Actions for {0}', { 0: simpleTitle(menu.item.name) }) : t('File')} items={menuItems} onClose={() => setMenu(null)} />
       <DialogBox
         isOpen={renaming !== null}
         onClose={() => setRenaming(null)}
-        title="Rename"
+        title={t('Rename')}
         width={380}
         actions={
           <>
-            <Button variant="ghost" onPress={() => setRenaming(null)}>Cancel</Button>
-            <Button variant="primary" onPress={() => void rename()}>Rename</Button>
+            <Button variant="ghost" onPress={() => setRenaming(null)}>{t('Cancel')}</Button>
+            <Button variant="primary" onPress={() => void rename()}>{t('Rename')}</Button>
           </>
         }
       >
         <input
           autoFocus
-          aria-label="New name"
+          aria-label={t('New name')}
           value={renaming?.value ?? ''}
           onChange={(event) => renaming && setRenaming({ ...renaming, value: event.target.value })}
           onKeyDown={(event) => event.key === 'Enter' && void rename()}
@@ -299,16 +300,16 @@ export function LibraryRail({ taken, loading, warning, openShot, onAdd, onReturn
       <DialogBox
         isOpen={deleting !== null}
         onClose={() => setDeleting(null)}
-        title="Delete this file?"
+        title={t('Delete this file?')}
         width={380}
         actions={
           <>
-            <Button variant="ghost" onPress={() => setDeleting(null)}>Keep it</Button>
-            <Button variant="danger" onPress={() => void remove()}>Delete</Button>
+            <Button variant="ghost" onPress={() => setDeleting(null)}>{t('Keep it')}</Button>
+            <Button variant="danger" onPress={() => void remove()}>{t('Delete')}</Button>
           </>
         }
       >
-        {deleting ? `${deleting.name} goes to the Recycle Bin.` : ''}
+        {deleting ? tf('{0} goes to the Recycle Bin.', { 0: deleting.name }) : ''}
       </DialogBox>
       {drag.ghost && (
         <div className="pointer-events-none fixed z-[70] max-w-[240px] truncate border-2 border-accent bg-surface px-2 py-1 text-[13px] font-bold" style={{ left: drag.ghost.x + 12, top: drag.ghost.y + 12 }}>
@@ -327,8 +328,8 @@ export function EmptyStage({ hover, onBrowse }: { hover: boolean; onBrowse: () =
         <button
           type="button"
           onClick={onBrowse}
-          title="Choose video files or pictures from your computer"
-          aria-label="Browse for a clip"
+          title={t('Choose video files or pictures from your computer')}
+          aria-label={t('Browse for a clip')}
           className={clsx(
             'mb-4 grid h-14 w-14 cursor-pointer place-items-center transition-[transform,background-color,color] [transition-duration:var(--bx-dur-fast)] [transition-timing-function:var(--bx-ease-out)] hover:scale-105 focus-visible:scale-105',
             hover ? 'scale-105 bg-accent text-on-accent' : 'bg-raised text-accent hover:bg-accent hover:text-on-accent',
@@ -336,8 +337,8 @@ export function EmptyStage({ hover, onBrowse }: { hover: boolean; onBrowse: () =
         >
           <Icon name="plus" size={26} />
         </button>
-        <div className="text-[20px] font-extrabold">{hover ? 'Let go to add' : 'Drop clips to edit'}</div>
-        <p className="mt-2 text-[14px] leading-relaxed text-muted">From the library, or click + to browse.</p>
+        <div className="text-[20px] font-extrabold">{hover ? t('Let go to add') : t('Drop clips to edit')}</div>
+        <p className="mt-2 text-[14px] leading-relaxed text-muted">{t('From the library, or click + to browse.')}</p>
       </div>
     </div>
   )
@@ -366,27 +367,27 @@ export function Transport({ playing, fullscreen, time, total, scope, showScope, 
   return (
     <div className="grid min-h-[38px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-t border-line px-2 text-[13px] leading-none">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1 whitespace-nowrap">
-        <div className="num flex items-baseline gap-1 whitespace-nowrap" role="timer" aria-label={`${scopeName} preview: ${duration(time)} of ${duration(total)}`} data-scope={scope}>
+        <div className="num flex items-baseline gap-1 whitespace-nowrap" role="timer" aria-label={tf('{0} preview: {1} of {2}', { 0: t(scopeName), 1: duration(time), 2: duration(total) })} data-scope={scope}>
           <span className="font-bold text-ink">{duration(time)}</span>
           <span className="text-muted">/ {duration(total)}</span>
         </div>
         {showScope && (
-          <span title="Preview the selected part, or everything">
+          <span title={t('Preview the selected part, or everything')}>
             <Segmented
               size="sm"
-              label="Preview scope"
+              label={t('Preview scope')}
               className="shrink-0"
               value={scope}
               onChange={onScope}
-              options={[{ value: 'selection', label: 'Part' }, { value: 'sequence', label: 'All' }]}
+              options={[{ value: 'selection', label: t('Part') }, { value: 'sequence', label: t('All') }]}
             />
           </span>
         )}
       </div>
       <div className="flex items-center gap-1">
-        <IconButton icon="skipBack" label="Previous clip (Up)" onPress={onPrev} />
-        <IconButton icon={playing ? 'pause' : 'play'} label={playing ? 'Pause (Space)' : 'Play (Space)'} onPress={onToggle} instant />
-        <IconButton icon="skipForward" label="Next clip (Down)" isDisabled={!hasNext} onPress={onNext} />
+        <IconButton icon="skipBack" label={t('Previous clip (Up)')} onPress={onPrev} />
+        <IconButton icon={playing ? 'pause' : 'play'} label={playing ? t('Pause (Space)') : t('Play (Space)')} onPress={onToggle} instant />
+        <IconButton icon="skipForward" label={t('Next clip (Down)')} isDisabled={!hasNext} onPress={onNext} />
       </div>
       <div className="num flex items-center justify-end gap-2 whitespace-nowrap">
         <span className="text-ink">{clip.width}×{clip.height}</span>
@@ -395,7 +396,7 @@ export function Transport({ playing, fullscreen, time, total, scope, showScope, 
         <span className="h-3.5 w-px bg-line" aria-hidden="true" />
         <span className="text-muted">{bytes(clip.bytes)}</span>
         <span className="h-3.5 w-px bg-line" aria-hidden="true" />
-        <IconButton icon={fullscreen ? 'compact' : 'expand'} label={fullscreen ? 'Leave full screen (Esc)' : 'Full screen (F)'} onPress={onFullscreen} />
+        <IconButton icon={fullscreen ? 'compact' : 'expand'} label={fullscreen ? t('Leave full screen (Esc)') : t('Full screen (F)')} onPress={onFullscreen} />
       </div>
     </div>
   )

@@ -7,6 +7,8 @@
 // two calls, below.
 import './timeline.css'
 import { fromEngine } from '../lib/convert'
+// The dictionary without React (i18n.core.ts), for the reason the header gives: this page loads no framework.
+import { setLanguage, t, tf } from '../lib/i18n.core'
 import { themeId } from '../lib/themes'
 import {
   clampView,
@@ -174,9 +176,10 @@ const PLAY = 'M8 5v14l11-7L8 5Z'
 const PAUSE = 'M8 5h3v14H8zM13 5h3v14h-3z'
 const WAITING = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 5h-2v6l5 3 1-1.7-4-2.3V7Z'
 
-/** What each marker kind is called on its pin. */
+/** What each marker kind is called on its pin. The values are the dictionary's keys: they are translated
+ *  where the pin is painted, because a t() in this literal would freeze the page's language at load. */
 const MARKER_NAMES: Record<string, string> = {
-  clip: 'Clip saved',
+  clip: 'Saved clip',
   screenshot: 'Screenshot',
   recording: 'Recording',
   profile: 'Profile',
@@ -194,18 +197,37 @@ const POLL_MS = 2000
 const LIST_INTERVAL_MS = 10000
 /** Where the window opens: this far behind the newest saved footage, the moment that just happened. */
 const OPEN_BEHIND_MS = 1000
-// The stored theme, read once after the page is up; until it answers (or if it never does) the page
-// wears the main theme. Same ids as themes.css, whose blocks are keyed by data-theme.
+/** The shell's own words: the English in timeline.html is the key and the fallback at once. */
+function localizeDocument(): void {
+  document.title = t('BuffrX Timeline')
+  for (const element of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
+    element.textContent = t(element.dataset.i18n ?? '')
+  }
+  for (const element of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) {
+    element.title = t(element.dataset.i18nTitle ?? '')
+  }
+  for (const element of document.querySelectorAll<HTMLElement>('[data-i18n-aria-label]')) {
+    element.setAttribute('aria-label', t(element.dataset.i18nAriaLabel ?? ''))
+  }
+}
+
+// The stored theme and language, read once after the page is up; until it answers (or if it never does) the
+// page wears the main theme and follows Windows' own language. Same ids as themes.css, whose blocks are
+// keyed by data-theme.
 async function applyTheme(): Promise<void> {
-  const config = await engine<{ theme?: string }>('config.get')
+  const config = await engine<{ theme?: string; language?: string; effective_language?: string }>('config.get')
   document.documentElement.dataset.theme = themeId(config?.theme)
+  setLanguage(config?.effective_language ?? config?.language)
+  localizeDocument()
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
 async function main() {
   note('page loaded')
-  void applyTheme()
+  // Before the arrival: the window is invisible until `timeline_ready`, so the shell is already in the
+  // page's language when it fades in, never English for a frame.
+  await applyTheme()
   window.addEventListener('error', (event) => note(`error: ${event.message}`))
   window.addEventListener('unhandledrejection', (event) => note(`rejected: ${String(event.reason)}`))
   document.addEventListener('contextmenu', (event) => event.preventDefault())
@@ -268,7 +290,8 @@ async function main() {
   const clockText = $('current-clock')
   // 3.7: the clock is written only when the minute changes (the one-second tick is then a comparison, not a repaint).
   const paintClock = () => {
-    const text = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    // A fixed 24-hour shape: the header has room for "14:05" and a Chinese day period would double its width.
+    const text = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
     if (clockText.textContent !== text) clockText.textContent = text
   }
   paintClock()
@@ -377,7 +400,7 @@ async function main() {
     if (liveMode) {
       player.stopLive()
       setLive(false)
-      if (chip.textContent === 'BUFFERING') say('')
+      if (chip.textContent === t('BUFFERING')) say('')
       paintAll()
     }
   }
@@ -385,10 +408,11 @@ async function main() {
 
   /** Why nothing can be played, and whether trying again could help (`Retry` is drawn only then). */
   const showFail = (message: string, retryable = false) => {
-    failText.textContent = message
+    // A key from this page, or the player's own sentence, which already arrives in the page's language.
+    failText.textContent = t(message)
     retryButton.hidden = !retryable
     fail.classList.add('on')
-    if (chip.textContent === 'BUFFERING') say('')
+    if (chip.textContent === t('BUFFERING')) say('')
     else refreshPlaybackStatus()
   }
   const hideFail = () => fail.classList.remove('on')
@@ -403,20 +427,22 @@ async function main() {
     stage.classList.add('empty')
     emptyState.hidden = false
     refreshPlaybackStatus()
+    // The reason arrives as the English key: what it starts with decides the headline, and only the words
+    // that reach the screen are translated.
     const off = reason.startsWith('Timeline is off')
     const game = reason.startsWith('Waiting for a game')
     const stopped = reason.startsWith('Timeline is stopped')
     const paused = reason.startsWith('Timeline is paused')
     $('emptyline').textContent = off
-      ? 'Timeline is off.'
+      ? t('Timeline is off.')
       : game
-        ? 'Waiting for a game.'
+        ? t('Waiting for a game.')
         : stopped
-          ? 'Timeline is stopped.'
+          ? t('Timeline is stopped.')
           : paused
-            ? 'Timeline is paused.'
-            : 'Waiting for the first chunk.'
-    $('emptysub').textContent = reason || 'The buffer fills while it runs. Edited footage stays in the panel.'
+            ? t('Timeline is paused.')
+            : t('Waiting for the first chunk.')
+    $('emptysub').textContent = reason ? t(reason) : t('The buffer fills while it runs. Edited footage stays in the panel.')
   }
 
   // The frame the video element blanks over, kept sharp: a seek shows nothing for a frame or two and the
@@ -459,6 +485,8 @@ async function main() {
   chip.className = 'chip playback'
   stage.append(chip)
   let chipTimer = 0
+  /** The playback word last faded in (LIVE, REPLAY, PAUSED): the ticking age behind it never fades the chip. */
+  let chipWord = ''
   /**
    * One line, one tone: `problem` stays until something else is said, `new-session` holds a session
    * that started under a review until LIVE takes it back, and `ended` marks the session a buffer
@@ -473,8 +501,9 @@ async function main() {
     }
     if (chip.textContent !== text) swapFade(chip)
     chip.textContent = text
+    chipWord = ''
     chip.className = `chip on ${kind}`
-    if (text && kind === 'state' && text !== 'BUFFERING') chipTimer = window.setTimeout(() => say(''), 4000)
+    if (text && kind === 'state' && text !== t('BUFFERING')) chipTimer = window.setTimeout(() => say(''), 4000)
   }
   function refreshPlaybackStatus() {
     if (!chip.classList.contains('playback')) return
@@ -483,10 +512,13 @@ async function main() {
       return
     }
     const live = liveMode && writerState === 'writing' && player.isLive() && !video.paused && !livePaused && !playerBuffering
-    const text = live ? 'LIVE' : `REPLAY${video.paused ? ' · PAUSED' : ''} · ${ageAt(wantMs)}`
+    const text = live ? t('LIVE') : video.paused ? tf('REPLAY · PAUSED · {0}', { 0: ageAt(wantMs) }) : tf('REPLAY · {0}', { 0: ageAt(wantMs) })
     if (chip.textContent !== text) {
-      // The age ticks every second and is not a change of state: only the word before it (LIVE, REPLAY, PAUSED) fades.
-      if (chip.textContent?.split(' · ')[0] !== text.split(' · ')[0] || chip.textContent?.includes('PAUSED') !== text.includes('PAUSED')) swapFade(chip)
+      // The age ticks every second and is not a change of state: only the word before it (LIVE, REPLAY,
+      // PAUSED) fades. The word is kept beside the sentence, never read back out of a translation.
+      const word = live ? 'LIVE' : video.paused ? 'PAUSED' : 'REPLAY'
+      if (chipWord !== word) swapFade(chip)
+      chipWord = word
       chip.textContent = text
     }
     chip.className = 'chip on playback'
@@ -505,10 +537,10 @@ async function main() {
   bar.insertBefore(barSelection, strip)
   const inEdge = document.createElement('span')
   inEdge.className = 'edge'
-  inEdge.title = inEdge.ariaLabel = 'Clip start'
+  inEdge.title = inEdge.ariaLabel = t('Clip start')
   const outEdge = document.createElement('span')
   outEdge.className = 'edge'
-  outEdge.title = outEdge.ariaLabel = 'Clip end'
+  outEdge.title = outEdge.ariaLabel = t('Clip end')
   cut.append(selectionBand, inEdge, outEdge)
 
   // The card that names a saved clip, with what can be done with it next.
@@ -525,7 +557,7 @@ async function main() {
   }
   card.append(
     cardName,
-    cardButton('Share', 'Share this clip (Shift+S)', () => void after('share', true)),
+    cardButton(t('Share'), t('Share this clip (Shift+S)'), () => void after('share', true)),
   )
   frame.append(card)
 
@@ -587,7 +619,7 @@ async function main() {
         // buffering or ready clears the word, and the view and the clip stay where they are.
         if (appendProblem) {
           appendProblem = false
-          if (state === 'ready' && chip.textContent !== 'BUFFERING') say('')
+          if (state === 'ready' && chip.textContent !== t('BUFFERING')) say('')
         }
         if (state === 'ready' && liveMode && player.isLive()) {
           stage.classList.remove('empty')
@@ -603,17 +635,17 @@ async function main() {
       else if (state === 'append-failed') {
         // The stream is intact and the footage can still be saved: one chunk did not reach the buffer.
         appendProblem = true
-        say(detail ?? 'This Timeline footage could not be added to the preview.', 'problem')
+        say(detail ?? t('This Timeline footage could not be added to the preview.'), 'problem')
       }
       else if (state === 'missing') {
         leaveLive()
-        showFail(detail ?? 'This footage is no longer on disk.', true)
+        showFail(detail ?? t('This footage is no longer on disk.'), true)
       } else if (detail) {
         leaveLive()
         showFail(detail, true)
       }
-      if (state === 'buffering') say('BUFFERING')
-      else if (state === 'ready' && chip.textContent === 'BUFFERING') say(player.loaded()?.startsInGap ? 'GAP · THE PICTURE JUMPS' : '')
+      if (state === 'buffering') say(t('BUFFERING'))
+      else if (state === 'ready' && chip.textContent === t('BUFFERING')) say(player.loaded()?.startsInGap ? t('GAP · THE PICTURE JUMPS') : '')
       note(`player: ${state}${detail ? `: ${detail}` : ''}`)
     },
     onLog: (message) => note(`player: ${message}`),
@@ -713,7 +745,7 @@ async function main() {
     head.style.left = position(at)
     fill.style.width = position(at)
     const time = timelineReadout(at, session.availableStartMs, session.availableEndMs)
-    hereText.textContent = `HERE ${time.position}`
+    hereText.textContent = tf('HERE {0}', { 0: time.position })
     bar.setAttribute('aria-valuemin', '0')
     // The picture can be a moment past the published edge (Live plays the writer's open chunk): the bar's
     // own end must never read as less than where its playhead is.
@@ -731,7 +763,7 @@ async function main() {
     clipGuide.hidden = !on
     document.body.classList.toggle('clipping', on)
     previewClipButton.setAttribute('aria-pressed', String(on && previewingClip))
-    previewClipButton.textContent = previewingClip ? 'Stop clip' : 'Play clip'
+    previewClipButton.textContent = previewingClip ? t('Stop clip') : t('Play clip')
     if (!on) closeMenu()
   }
 
@@ -750,12 +782,12 @@ async function main() {
     outEdge.style.display = sel.outMs >= v.fromMs && sel.outMs <= v.toMs ? 'block' : 'none'
     inEdge.style.left = position(sel.inMs)
     outEdge.style.left = position(sel.outMs)
-    inEdge.title = `Clip begins at ${clock(sel.inMs)} (drag)`
-    outEdge.title = `Clip ends at ${clock(sel.outMs)} (drag)`
+    inEdge.title = tf('Clip begins at {0} (drag)', { 0: clock(sel.inMs) })
+    outEdge.title = tf('Clip ends at {0} (drag)', { 0: clock(sel.outMs) })
     // The length floats over the range it describes, so a drag says what it will save without moving the eye.
     const text = clipLabel(sel)
     if (trimRead.textContent !== text) trimRead.textContent = text
-    clipDetails.textContent = `${text} · ${ageAt(sel.inMs)} – ${ageAt(sel.outMs)}`
+    clipDetails.textContent = tf('{0} · {1} – {2}', { 0: text, 1: ageAt(sel.inMs), 2: ageAt(sel.outMs) })
     // The strip under the controls: the length first, then where the clip sits, in the ruler's own words.
     const nowMs = Date.now()
     const startedAt = knownSessions.find((entry) => entry.id === session?.id)?.startedAt ?? 0
@@ -788,13 +820,16 @@ async function main() {
     for (const marker of markersList) {
       const pin = document.createElement('button')
       const kind = MARKER_NAMES[marker.kind] ? marker.kind : 'marker'
-      const name = `${MARKER_NAMES[kind]}${marker.label ? `: ${marker.label}` : ''} at ${clock(marker.atMs)}`
+      const name = tf('{0} at {1}', {
+        0: `${t(MARKER_NAMES[kind])}${marker.label ? `: ${marker.label}` : ''}`,
+        1: clock(marker.atMs),
+      })
       pin.className = `mk ${kind}`
       const at = marker.atMs
       pin.dataset.atMs = String(at)
       pin.style.display = at >= v.fromMs && at <= v.toMs ? '' : 'none'
       pin.style.left = position(at)
-      pin.title = pin.ariaLabel = `${name}. Right-click to remove, or select and use Remove marker.`
+      pin.title = pin.ariaLabel = tf('{0}. Right-click to remove, or select and use Remove marker.', { 0: name })
       pin.setAttribute('aria-pressed', String(marker === selectedMarker))
       pin.addEventListener('click', (event) => {
         event.stopPropagation()
@@ -835,8 +870,8 @@ async function main() {
       label.style.left = position(at)
       const text = rulerAge(Date.now(), summary?.startedAt ?? 0, at, Math.max(hi(), player.loaded()?.endMs ?? 0))
       if (label.textContent !== text) label.textContent = text
-      label.dataset.now = text === 'NOW' ? 'true' : 'false'
-      label.title = summary?.startedAt ? new Date(summary.startedAt * 1000 + at).toLocaleString() : 'Time before the end of this session'
+      label.dataset.now = text === t('NOW') ? 'true' : 'false'
+      label.title = summary?.startedAt ? new Date(summary.startedAt * 1000 + at).toLocaleString() : t('Time before the end of this session')
       // A label at the right edge hangs to the left of its tick, so its tick is on the side the text ends on: the
       // text and the line it names stay one thing, never a line at one end of a box and the box at the other.
       const hangs = pct(at) > 95
@@ -876,11 +911,11 @@ async function main() {
 
   const paintRetention = () => {
     // A short chip; the sentence it stands for is its tooltip.
-    const text = retentionMinutes > 0 ? `LAST ${retentionMinutes} MIN` : 'TIMELINE OFF'
+    const text = retentionMinutes > 0 ? tf('LAST {0} MIN', { 0: retentionMinutes }) : t('TIMELINE OFF')
     if (spanText.textContent !== text) spanText.textContent = text
     spanText.title = retentionMinutes > 0
-      ? `Temporary Timeline footage is automatically removed after ${retentionMinutes} minutes. Saved clips remain.`
-      : 'Turn Timeline on to keep temporary footage.'
+      ? tf('Temporary Timeline footage is automatically removed after {0} minutes. Saved clips remain.', { 0: retentionMinutes })
+      : t('Turn Timeline on to keep temporary footage.')
   }
 
   const placeOverviewSpan = (element: HTMLElement, from: number, to: number, start: number, end: number) => {
@@ -933,7 +968,7 @@ async function main() {
         const tick = document.createElement('span')
         tick.className = 'tick'
         tick.dataset.atMs = String(chunk.startMs)
-        tick.title = 'Settings changed here: a clip cannot cross this line'
+        tick.title = t('Settings changed here: a clip cannot cross this line')
         tick.style.left = position(chunk.startMs)
         tick.style.display = chunk.startMs >= view().fromMs && chunk.startMs <= view().toMs ? '' : 'none'
         markers.append(tick)
@@ -957,8 +992,8 @@ async function main() {
       unavailable.className = 'unavailable'
       unavailable.dataset.fromMs = String(runEnd)
       unavailable.dataset.toMs = String(view().toMs)
-      unavailable.textContent = 'NOT YET AVAILABLE'
-      unavailable.title = 'This part of the view is not available to play yet.'
+      unavailable.textContent = t('NOT YET AVAILABLE')
+      unavailable.title = t('This part of the view is not available to play yet.')
       placeSpan(unavailable, runEnd, view().toMs, 0)
       cells.append(unavailable)
     }
@@ -981,7 +1016,7 @@ async function main() {
       const startMs = ordered[i].endMs
       const endMs = ordered[i + 1].startMs
       if (endMs - startMs <= GAP_MS) continue
-      const title = `Nothing recorded ${clock(startMs)} to ${clock(endMs)}`
+      const title = tf('Nothing recorded {0} to {1}', { 0: clock(startMs), 1: clock(endMs) })
       const band = document.createElement('span')
       band.className = 'gap'
       band.dataset.fromMs = String(startMs)
@@ -1445,7 +1480,7 @@ async function main() {
     if (!isRecorded(session.chunks, target)) {
       const landing = seekableMoment(session.chunks, target, direction)
       if (landing === null) {
-        say('Nothing recorded here.', 'problem')
+        say(t('Nothing recorded here.'), 'problem')
         return
       }
       target = landing
@@ -1626,7 +1661,7 @@ async function main() {
       showWholeClip()
     }
     paintSelection()
-    say(`Clip ${clock(selection.outMs - selection.inMs)}: drag its ends, then Save (Enter)`)
+    say(tf('Clip {0}: drag its ends, then Save (Enter)', { 0: clock(selection.outMs - selection.inMs) }))
     note(`clip opened: in ${Math.round(selection.inMs)}, out ${Math.round(selection.outMs)}`)
   }
   const clearClip = () => {
@@ -1658,8 +1693,8 @@ async function main() {
     paintSelection()
     const length = clock(selection.outMs - selection.inMs)
     say(which === 'in'
-      ? `Clip ${length}: begins at ${clock(selection.inMs)}`
-      : `Clip ${length}: ends at ${clock(selection.outMs)}`)
+      ? tf('Clip {0}: begins at {1}', { 0: length, 1: clock(selection.inMs) })
+      : tf('Clip {0}: ends at {1}', { 0: length, 1: clock(selection.outMs) }))
     note(`mark ${which}: in ${Math.round(selection.inMs)}, out ${Math.round(selection.outMs)}`)
   }
   clipButton.addEventListener('click', openClip)
@@ -1671,11 +1706,11 @@ async function main() {
       cancelSeekResume()
       video.pause()
       paintClipMode()
-      say('Clip preview stopped.')
+      say(t('Clip preview stopped.'))
       return
     }
     if (sel.inMs >= hi()) {
-      say('The selected footage is still being written. Try again when it is available.', 'problem')
+      say(t('The selected footage is still being written. Try again when it is available.'), 'problem')
       return
     }
     if (videoHidden) setVideoHidden(false)
@@ -1686,7 +1721,7 @@ async function main() {
     // Playing a clip is the clip's own moment, even if it ends at the newest footage: it is not a
     // gesture toward the live edge.
     seekTo(sel.inMs, false)
-    say('Playing the clip on repeat.')
+    say(t('Playing the clip on repeat.'))
   })
   $('trimclip').addEventListener('click', () => {
     const sel = currentSelection()
@@ -1698,7 +1733,7 @@ async function main() {
     if (!clipZoomed) clipPreviousZoom = zoom
     clipZoomed = true
     glideTo(clampView({ fromMs: sel.inMs - length / 2, toMs: sel.outMs + length / 2 }, lo(), liveEdge()))
-    say('Drag either handle to trim, then save the clip.')
+    say(t('Drag either handle to trim, then save the clip.'))
   })
   $('cancelclip').addEventListener('click', cancelClip)
   const showClip = (file: string) => {
@@ -1736,7 +1771,7 @@ async function main() {
       disposeShare = mountShare(host, file, dismiss)
     } catch {
       dismiss()
-      say('Could not open Share. Try again.', 'problem')
+      say(t('Could not open Share. Try again.'), 'problem')
     }
   }
 
@@ -1744,11 +1779,11 @@ async function main() {
   // I6: the Save control reads "Saved" with a small pop for a moment, and the saved range flashes the accent for 400 ms.
   let savedTimer = 0
   const flashSaved = () => {
-    saveButton.textContent = 'Saved'
+    saveButton.textContent = t('Saved')
     saveButton.dataset.state = 'saved'
     window.clearTimeout(savedTimer)
     savedTimer = window.setTimeout(() => {
-      saveButton.textContent = 'Save clip'
+      saveButton.textContent = t('Save clip')
       delete saveButton.dataset.state
     }, 1400)
     if (!reducedMotion.matches && selectionBand.style.display !== 'none') {
@@ -1773,7 +1808,9 @@ async function main() {
     saving = true
     paintSelection()
     // Past the published edge the engine first closes the writer's open chunk, which takes a moment.
-    say(sel.outMs > hi() ? `SAVING ${clock(sel.outMs - sel.inMs)} · FINISHING THE NEWEST SECONDS` : `SAVING ${clock(sel.outMs - sel.inMs)}`)
+    say(sel.outMs > hi()
+      ? tf('SAVING {0} · FINISHING THE NEWEST SECONDS', { 0: clock(sel.outMs - sel.inMs) })
+      : tf('SAVING {0}', { 0: clock(sel.outMs - sel.inMs) }))
     note(`save: ${session.id} [${sel.inMs}, ${sel.outMs})`)
     const range = { inMs: Math.round(sel.inMs), outMs: Math.round(sel.outMs) }
     const selectionAtSave = selection
@@ -1795,10 +1832,10 @@ async function main() {
         const cutHead = reply.data.cutHeadMs ?? 0
         const gap = reply.data.gapMs ?? 0
         const notes: string[] = []
-        if (cutHead > 0) notes.push(`${clock(cutHead)} OMITTED FROM THE START AFTER A FORMAT CHANGE`)
-        if (gap > 0) notes.push(`${clock(gap)} OF A PAUSE LEFT OUT`)
-        if (notes.length) say(`SAVED ${clipName(reply.data.file)} · ${notes.join(' · ')}`, 'problem')
-        else say(`SAVED ${clipName(reply.data.file)}`)
+        if (cutHead > 0) notes.push(tf('{0} OMITTED FROM THE START AFTER A FORMAT CHANGE', { 0: clock(cutHead) }))
+        if (gap > 0) notes.push(tf('{0} OF A PAUSE LEFT OUT', { 0: clock(gap) }))
+        if (notes.length) say(tf('SAVED {0} · {1}', { 0: clipName(reply.data.file), 1: notes.join(' · ') }), 'problem')
+        else say(tf('SAVED {0}', { 0: clipName(reply.data.file) }))
         flashSaved()
         if (session) void loadMarkers(session)
       }
@@ -1806,7 +1843,7 @@ async function main() {
       return reply.data.file
     }
     // The engine's own words: a refusal names what it could not copy, and paraphrasing it would hide that.
-    say(`Save failed: ${reply.error ?? 'the engine did not answer'}`, 'problem')
+    say(tf('Save failed: {0}', { 0: reply.error ?? t('the engine did not answer') }), 'problem')
     note(`save: failed: ${reply.error ?? 'no reply'}`)
     return undefined
   }
@@ -1832,7 +1869,7 @@ async function main() {
     }
     const file = savedCard ? saved?.file : currentSelection() ? await saveClip() : saved?.file
     if (!file) {
-      if (!currentSelection()) say('Make a clip first (C), then save it.', 'problem')
+      if (!currentSelection()) say(t('Make a clip first (C), then save it.'), 'problem')
       return
     }
     if (then === 'edit') {
@@ -1845,7 +1882,7 @@ async function main() {
       note(`share: ${file}`)
     } else if (then === 'copy') {
       const copied = await attempt('clips.copy', { files: [file] })
-      if (!copied.error) say('Copied: paste it into Discord, a chat or a folder.')
+      if (!copied.error) say(t('Copied: paste it into Discord, a chat or a folder.'))
     }
   }
   saveButton.addEventListener('click', () => void after('stay'))
@@ -1879,7 +1916,7 @@ async function main() {
     if (reply.error) return
     markersList = [...markersList, { atMs: at, kind: 'marker', label: '' }]
     paintMarkers()
-    say('MARKED')
+    say(t('MARKED'))
     window.clearTimeout(chipTimer)
     chipTimer = window.setTimeout(() => say(''), 1200)
   }
@@ -1890,8 +1927,11 @@ async function main() {
     // Only there while a marker is selected: a greyed button the rest of the time was clutter.
     removeMarkerButton.hidden = !selectedMarker
     removeMarkerButton.title = selectedMarker
-      ? `Remove ${MARKER_NAMES[selectedMarker.kind] ?? 'marker'} at ${clock(selectedMarker.atMs)}`
-      : 'Select a marker above the timeline to remove it'
+      ? tf('Remove {0} at {1}', {
+        0: t(MARKER_NAMES[selectedMarker.kind] ?? 'Marker'),
+        1: clock(selectedMarker.atMs),
+      })
+      : t('Select a marker above the timeline to remove it')
   }
   let removingMarker = false
   const removeMarker = async (target: TimelineMarker) => {
@@ -1904,12 +1944,12 @@ async function main() {
         session: wanted.id, at_ms: target.atMs, kind: target.kind, label: target.label,
       })
       if (reply.error) {
-        say(`Could not remove marker: ${reply.error}`, 'problem')
+        say(tf('Could not remove marker: {0}', { 0: reply.error }), 'problem')
         return
       }
       if (selectedMarker === target) selectedMarker = undefined
       if (session?.id === wanted.id) await loadMarkers(wanted)
-      say('Marker removed')
+      say(t('Marker removed'))
     } finally {
       removingMarker = false
       paintMarkerAction()
@@ -1922,7 +1962,7 @@ async function main() {
   // ---- sound: the preview's own volume, remembered for the next time it opens ----
   const paintSound = () => {
     muteButton.setAttribute('aria-pressed', String(video.muted))
-    muteButton.title = muteButton.ariaLabel = video.muted ? 'Unmute (Shift+M)' : 'Mute (Shift+M)'
+    muteButton.title = muteButton.ariaLabel = video.muted ? t('Unmute (Shift+M)') : t('Mute (Shift+M)')
     $('wave').style.display = video.muted || video.volume === 0 ? 'none' : ''
     volumeInput.value = String(video.muted ? 0 : video.volume)
     volumeInput.style.setProperty('--volume-percent', `${Number(volumeInput.value) * 100}%`)
@@ -1983,7 +2023,7 @@ async function main() {
       if (!on && !reducedMotion.matches) stage.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: 'cubic-bezier(0.22, 0.9, 0.3, 1)' })
     }
     hideButton.setAttribute('aria-pressed', String(on))
-    hideButton.textContent = on ? 'Show video' : 'Hide video'
+    hideButton.textContent = on ? t('Show video') : t('Hide video')
     // Nothing is decoded for a picture nobody sees.
     if (on) {
       leaveLive()
@@ -2021,7 +2061,7 @@ async function main() {
   // the library's own header (Timeline), so the top bar never carries two buttons that both say "back".
   const setViewClips = (open: boolean) => {
     viewClips.setAttribute('aria-pressed', String(open))
-    viewClips.title = open ? 'Back to the Timeline' : 'Open the saved clips and screenshots here, in the preview'
+    viewClips.title = open ? t('Back to the Timeline') : t('Open the saved clips and screenshots here, in the preview')
   }
   viewClips.addEventListener('click', async () => {
     if (libraryLeaving) return
@@ -2076,7 +2116,7 @@ async function main() {
         libraryOpen = false
         setViewClips(false)
         if (previous.hidden) setVideoHidden(true)
-        else if (!session || previous.id !== session.id) say('The earlier Timeline is no longer available.', 'problem')
+        else if (!session || previous.id !== session.id) say(t('The earlier Timeline is no longer available.'), 'problem')
         else if (previous.live && currentSession === previous.id) void goLive()
         else { resumeAfterSeek = previous.playing; seekTo(previous.at, false) }
         window.setTimeout(() => {
@@ -2092,7 +2132,7 @@ async function main() {
       disposeLibrary = mountLibrary(host, previewHost, $('library-context'), () => leaveLibrary?.(), (item) => void openShare(item.file))
     } catch {
       abandon()
-      say('Could not open the library.', 'problem')
+      say(t('Could not open the library.'), 'problem')
     }
   })
 
@@ -2196,7 +2236,7 @@ async function main() {
       void icon?.getBoundingClientRect()
       icon?.classList.add('swap')
     }
-    playButton.title = playButton.ariaLabel = state === 'playing' ? 'Pause (Space)' : state === 'paused' ? 'Play (Space)' : 'Waiting for the picture'
+    playButton.title = playButton.ariaLabel = state === 'playing' ? t('Pause (Space)') : state === 'paused' ? t('Play (Space)') : t('Waiting for the picture')
     refreshPlaybackStatus()
   }
   const toggle = () => {
@@ -2259,13 +2299,13 @@ async function main() {
     syncPlay()
     if (playbackFrame) cancelAnimationFrame(playbackFrame)
     playbackFrame = 0
-    if (liveMode) say('BUFFERING')
+    if (liveMode) say(t('BUFFERING'))
   })
   video.addEventListener('playing', () => {
     playbackWaiting = false
     syncPlay()
     if (!document.hidden && !playbackFrame) playbackFrame = requestAnimationFrame(paintPlaybackFrame)
-    if (chip.textContent === 'BUFFERING') say('')
+    if (chip.textContent === t('BUFFERING')) say('')
   })
   video.addEventListener('pause', () => paintTime())
   playButton.addEventListener('click', toggle)
@@ -2287,7 +2327,7 @@ async function main() {
     const latest = await engine<TimelineGet>('timeline.get', {})
     if (closing || intent !== transportIntent) return
     if (!latest) {
-      say('Could not reach Timeline. Try Live again.', 'problem')
+      say(t('Could not reach Timeline. Try Live again.'), 'problem')
       return
     }
     currentSession = latest.currentSession ?? ''
@@ -2295,7 +2335,7 @@ async function main() {
     if (closing || intent !== transportIntent) return
     if (!currentSession || !session || session.id !== currentSession) {
       pendingLive = true
-      say(stateReason(latest) || 'Waiting for the current recording.', 'problem')
+      say(t(stateReason(latest) || 'Waiting for the current recording.'), 'problem')
       // The ordinary poll cadence retries this: asking again at once spun on a writer whose index is
       // not readable yet, one refusal after another. `nextSession` ranks a pending Live first, so the
       // next poll opens the session and calls back here.
@@ -2310,7 +2350,7 @@ async function main() {
     setLive(true)
     liveMissingSince = 0
     void player.startLive()
-    say('BUFFERING')
+    say(t('BUFFERING'))
     requestPoll()
   }
   liveButton.addEventListener('click', () => void goLive())
@@ -2472,7 +2512,7 @@ async function main() {
       const file = reply.data?.thumbs?.[0]?.file
       if (wanted.token < bubbleValidAfter || bubble.hidden || session?.id !== wanted.id) return
       if (!file) {
-        if (wanted.token === bubbleToken) { bubbleImg.hidden = true; bubbleTime.textContent = 'PREVIEW UNAVAILABLE' }
+        if (wanted.token === bubbleToken) { bubbleImg.hidden = true; bubbleTime.textContent = t('PREVIEW UNAVAILABLE') }
         return
       }
       const image = new Image()
@@ -2483,7 +2523,7 @@ async function main() {
         bubbleImg.hidden = false
       }
       image.onerror = () => {
-        if (wanted.token === bubbleToken && !bubble.hidden) { bubbleImg.hidden = true; bubbleTime.textContent = 'PREVIEW UNAVAILABLE' }
+        if (wanted.token === bubbleToken && !bubble.hidden) { bubbleImg.hidden = true; bubbleTime.textContent = t('PREVIEW UNAVAILABLE') }
       }
       image.src = mediaUrl(file)
     }).finally(() => {
@@ -2532,7 +2572,7 @@ async function main() {
     if (!recorded) {
       bubbleValidAfter = token + 1
       bubbleImg.hidden = true
-      bubbleTime.textContent = 'NO FOOTAGE'
+      bubbleTime.textContent = t('NO FOOTAGE')
       return
     }
     bubbleWanted = { id, at, token }
@@ -2649,7 +2689,7 @@ async function main() {
       if (!trimMoved) { seekTo(momentAt(bar, pointer), false); return }
       const sel = currentSelection()
       if (!sel) return
-      say(`Clip ${clock(sel.outMs - sel.inMs)} ready: Save (Enter)`)
+      say(tf('Clip {0} ready: Save (Enter)', { 0: clock(sel.outMs - sel.inMs) }))
       note(`trim dragged: in ${sel.inMs}, out ${sel.outMs}`)
     })
   }
@@ -2688,7 +2728,7 @@ async function main() {
     const at = SPEEDS.indexOf(video.playbackRate)
     const next = SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, (at < 0 ? 1 : at) + direction))]
     setSpeed(next)
-    say(`Speed ${next}\u00d7`)
+    say(tf('Speed {0}', { 0: `${next}\u00d7` }))
   }
   speedButton.addEventListener('click', () => {
     const at = SPEEDS.indexOf(video.playbackRate)
@@ -2802,8 +2842,9 @@ async function main() {
   }
   const paintState = (state: string) => {
     writerState = state
-    const writer = state === 'writing' ? 'Recording' : state === 'paused_no_game' ? 'Waiting for a game' : state === 'paused_idle' ? 'Idle' : state.startsWith('paused') ? 'Paused' : (state || 'unknown').replace(/_/g, ' ')
-    const text = session && session.id !== currentSession ? `Earlier session · ${writer}` : writer
+    // `state` is the engine's own token and stays English: only the word that reaches the chip is translated.
+    const writer = state === 'writing' ? t('Recording') : state === 'paused_no_game' ? t('Waiting for a game') : state === 'paused_idle' ? t('Idle') : state.startsWith('paused') ? t('Paused') : (state || t('unknown')).replace(/_/g, ' ')
+    const text = session && session.id !== currentSession ? tf('Earlier session · {0}', { 0: writer }) : writer
     if (stateText.textContent !== text) {
       swapFade(stateText)
       stateText.textContent = text
@@ -2851,7 +2892,7 @@ async function main() {
       if (fallback) {
         const pick = pickSession(knownSessions, id)
         if (pick.id && pick.id !== id) {
-          say('That footage is gone. Showing the newest session.', 'problem')
+          say(t('That footage is gone. Showing the newest session.'), 'problem')
           await open(pick.id, 'explicit', false)
           return
         }
@@ -2859,7 +2900,7 @@ async function main() {
       session = undefined
       player.clearSession()
       showFail('That footage is gone.', true)
-      say('That footage was deleted: pick another session.', 'problem')
+      say(t('That footage was deleted: pick another session.'), 'problem')
       return
     }
     fillChooser(reply.sessions ?? [])
@@ -2912,7 +2953,7 @@ async function main() {
     fillChooser(knownSessions)
     draw(next)
     paintState(reply.state)
-    if (reason) say(reason, 'problem')
+    if (reason) say(t(reason), 'problem')
     // A session with nothing published yet is the normal first moments of a recording, never a failure.
     if (next.chunks.length === 0) showWaiting(reason)
     void player.load(next, wantMs)
@@ -2968,7 +3009,7 @@ async function main() {
       ? reply.sessions.find((entry) => entry.id === endedCheckId)
       : undefined
     if (stoppedSummary?.endedAt) {
-      say('TIMELINE ENDED · BUFFER STOPPED', 'ended')
+      say(t('TIMELINE ENDED · BUFFER STOPPED'), 'ended')
       endedCheckId = ''
     } else if (endedCheckId && currentSession && currentSession === endedCheckId) {
       endedCheckId = ''
@@ -2997,7 +3038,7 @@ async function main() {
       // A new session under a review is announced, never adopted: the shown session, its pin and its clip stay.
       if (announcedSession !== currentSession) {
         announcedSession = currentSession
-        say('A NEW TIMELINE STARTED · LIVE', 'new-session')
+        say(t('A NEW TIMELINE STARTED · LIVE'), 'new-session')
       }
     } else if (announcedSession && announcedSession !== currentSession) {
       dropAnnouncement()
@@ -3039,18 +3080,18 @@ async function main() {
       const reason = stateReason(reply)
       if (reply.state === 'stopped') {
         leaveLive()
-        say(endedByStop ? 'TIMELINE ENDED · BUFFER STOPPED' : reason, endedByStop ? 'ended' : 'problem')
+        say(endedByStop ? t('TIMELINE ENDED · BUFFER STOPPED') : t(reason), endedByStop ? 'ended' : 'problem')
       } else if (reason) {
         // A passing state word, never a problem: the same bar carries on when the writer returns.
         livePaused = true
         liveMissingSince = 0
-        say(reason, 'state')
+        say(t(reason), 'state')
       } else {
         liveMissingSince ||= Date.now()
         if (Date.now() - liveMissingSince >= 10000) {
           leaveLive()
-          say('Live footage is not available for this session.', 'problem')
-        } else say('BUFFERING')
+          say(t('Live footage is not available for this session.'), 'problem')
+        } else say(t('BUFFERING'))
       }
     }
     const movedStart = previous.chunks.length > 0 && next.availableStartMs > previous.availableStartMs

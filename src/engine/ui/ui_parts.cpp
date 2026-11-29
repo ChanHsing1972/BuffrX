@@ -1,4 +1,4 @@
-﻿#include "ui_parts.h"
+#include "ui_parts.h"
 
 #include <windows.h>
 
@@ -19,6 +19,7 @@
 #include "../update_policy.h"
 #include "../../version.h"
 #include "../../shared/log.h"
+#include "../../shared/i18n.h"
 #include "audio_speaker.h"
 #include "imgui_internal.h"
 #include "misc/cpp/imgui_stdlib.h"
@@ -26,13 +27,13 @@
 namespace bx::ui::parts {
 
 std::string hotkey_label(const std::string& action) {
-  if (action == "save_replay") return "Save clip";
-  if (action == "quick_clip") return "Save quick clip";
-  if (action == "screenshot") return "Screenshot";
-  if (action == "toggle_record") return "Start / stop recording";
-  if (action == "toggle_ui") return "Show / hide BuffrX";
-  if (action == "view_clip") return "Timeline";
-  if (action == "add_marker") return "Add timeline marker";
+  if (action == "save_replay") return i18n::tr("Save clip");
+  if (action == "quick_clip") return i18n::tr("Save quick clip");
+  if (action == "screenshot") return i18n::tr("Screenshot");
+  if (action == "toggle_record") return i18n::tr("Start / stop recording");
+  if (action == "toggle_ui") return i18n::tr("Show / hide BuffrX");
+  if (action == "view_clip") return i18n::tr("Timeline");
+  if (action == "add_marker") return i18n::tr("Add timeline marker");
   return action;
 }
 
@@ -55,7 +56,7 @@ std::string program_name(const std::string& exe) {
   std::string name = exe;
   const std::string lower = lower_text(name);
   if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".exe") == 0) name.resize(name.size() - 4);
-  return name.empty() ? std::string("Application") : name;
+  return name.empty() ? std::string(i18n::tr("Application")) : name;
 }
 
 std::vector<Json> audio_program_choices(const Json& windows) {
@@ -139,8 +140,8 @@ void audio_speaker_icon(const Json& sessions, const std::string& exe, ImVec2 at,
 std::string audio_slot_hint(const Json& status, size_t index, bool game, const std::string& name) {
   const Json& audio = status["audio"];
   if (!audio["recorded"].as_bool(true)) {
-    return status["performance"]["active"].as_bool() ? "Not recorded while Performance mode runs"
-                                                     : "Saved; not recorded while Desktop audio is chosen";
+    return status["performance"]["active"].as_bool() ? i18n::tr("Not recorded while Performance mode runs")
+                                                     : i18n::tr("Saved; not recorded while Desktop audio is chosen");
   }
   Json slot = Json::object();
   const std::vector<Json>& slots = audio["slots"].items();
@@ -148,15 +149,15 @@ std::string audio_slot_hint(const Json& status, size_t index, bool game, const s
   const std::string state = slot["state"].as_string("waiting");
   const bool recording = status["buffering"].as_bool() || status["recording"].as_bool();
   if (state == "covered") {
-    if (!recording) return "Ready with the selected app when recording starts";
+    if (!recording) return i18n::tr("Ready with the selected app when recording starts");
     const std::string exe = slot["exe"].as_string();
-    return exe.empty() ? "Recorded with a selected app (one capture)"
-                       : "Recorded with " + program_name(exe) + " (one capture)";
+    return exe.empty() ? i18n::tr("Recorded with a selected app (one capture)")
+                       : i18n::trf("Recorded with {0} (one capture)", {program_name(exe)});
   }
-  if (state == "connected") return recording ? "Recording now" : "Ready when recording starts";
-  if (state == "failed") return "Could not capture this app's audio";
-  if (game) return slot["exe"].as_string().empty() ? "No game captured yet" : "Connecting to the game";
-  return "Waiting for " + name + " to start";
+  if (state == "connected") return recording ? i18n::tr("Recording now") : i18n::tr("Ready when recording starts");
+  if (state == "failed") return i18n::tr("Could not capture this app's audio");
+  if (game) return slot["exe"].as_string().empty() ? i18n::tr("No game captured yet") : i18n::tr("Connecting to the game");
+  return i18n::trf("Waiting for {0} to start", {name});
 }
 
 // ---------------------------------------------------------------- actions
@@ -274,9 +275,9 @@ void timeline_action(ViewEnv& env) {
 namespace {
 // How long a window is, said in a sentence: "30 minutes", "1 hour".
 std::string window_words(int minutes) {
-  if (minutes == 60) return "1 hour";
-  if (minutes == 120) return "2 hours";
-  return std::to_string(minutes) + " minutes";
+  if (minutes == 60) return i18n::tr("1 hour");
+  if (minutes == 120) return i18n::tr("2 hours");
+  return i18n::trf("{0} minutes", {std::to_string(minutes)});
 }
 }  // namespace
 
@@ -294,10 +295,10 @@ void timeline_notices(UiStore& store) {
   if (state == "writing" && before != "writing") {
     const int minutes = static_cast<int>(timeline["minutes"].as_int(0));
     store.toast(UiToast::success, "Timeline started",
-                "It keeps the last " + window_words(minutes) + " on the disk while a game and the buffer run.");
+                i18n::trf("It keeps the last {0} on the disk while a game and the buffer run.", {window_words(minutes)}));
   } else if (state == "paused_disk") {
     store.toast(UiToast::error, "Timeline stopped",
-                "Free space on the clip drive is low. Erase Timeline footage in Settings, or free some space.");
+                i18n::tr("Free space on the clip drive is low. Erase Timeline footage in Settings, or free some space."));
   }
 }
 
@@ -317,10 +318,10 @@ std::string update_state_text(const ViewEnv& env) {
   const bool ready = state == "ready";
   const bool failed = state == "failed";
   if (!(update_should_badge(env.panel.update_latest, running) || downloading || ready || failed)) return {};
-  if (ready) return "UPDATE READY";
-  if (downloading) return "GETTING UPDATE";
-  if (failed) return "UPDATE FAILED";
-  return "UPDATE AVAILABLE";
+  if (ready) return i18n::tr("UPDATE READY");
+  if (downloading) return i18n::tr("GETTING UPDATE");
+  if (failed) return i18n::tr("UPDATE FAILED");
+  return i18n::tr("UPDATE AVAILABLE");
 }
 
 bool update_badge(ViewEnv& env, bool compact, bool with_label) {
@@ -374,11 +375,13 @@ bool update_badge(ViewEnv& env, bool compact, bool with_label) {
     };
     const std::string to = ready || downloading ? update["version"].as_string(env.panel.update_latest) : env.panel.update_latest;
     if (ready) {
-      centre(text_width(fonts().strong, "UPDATE READY"));
-      text(fonts().strong, pal().accent, "UPDATE READY");
+      const std::string heading = i18n::tr("UPDATE READY");
+      const std::string line = i18n::trf("BuffrX {0} is ready to install.", {to});
+      centre(text_width(fonts().strong, heading));
+      text(fonts().strong, pal().accent, heading);
       ImGui::Dummy(ImVec2(0, px(4)));
-      centre(text_width(fonts().body, "BuffrX " + to + " is ready to install."));
-      text(fonts().body, pal().muted, "BuffrX " + to + " is ready to install.");
+      centre(text_width(fonts().body, line));
+      text(fonts().body, pal().muted, line);
       ImGui::Dummy(ImVec2(0, px(8)));
       if (button("Restart to update##restart_now", Variant::primary, "refresh", false, action_width, 30, focus_ring)) {
         env.shell.install_update();
@@ -393,8 +396,9 @@ bool update_badge(ViewEnv& env, bool compact, bool with_label) {
         ImGui::CloseCurrentPopup();
       }
     } else if (downloading) {
-      centre(text_width(fonts().strong, "GETTING UPDATE"));
-      text(fonts().strong, pal().accent, "GETTING UPDATE");
+      const std::string heading = i18n::tr("GETTING UPDATE");
+      centre(text_width(fonts().strong, heading));
+      text(fonts().strong, pal().accent, heading);
       ImGui::Dummy(ImVec2(0, px(4)));
       centre(text_width(fonts().strong, to));
       text(fonts().strong, pal().ink, to);
@@ -411,11 +415,12 @@ bool update_badge(ViewEnv& env, bool compact, bool with_label) {
         ImGui::CloseCurrentPopup();
       }
     } else if (failed) {
-      centre(text_width(fonts().strong, "UPDATE DID NOT FINISH"));
-      text(fonts().strong, pal().accent, "UPDATE DID NOT FINISH");
+      const std::string heading = i18n::tr("UPDATE DID NOT FINISH");
+      centre(text_width(fonts().strong, heading));
+      text(fonts().strong, pal().accent, heading);
       ImGui::Dummy(ImVec2(0, px(4)));
       const std::string why = update["error"].as_string();
-      text_wrapped(fonts().body, pal().muted, why.empty() ? "Try again in a moment." : why, content);
+      text_wrapped(fonts().body, pal().muted, why.empty() ? i18n::tr("Try again in a moment.") : i18n::tr(why), content);
       ImGui::Dummy(ImVec2(0, px(8)));
       const float retry_width = unpx((content - px(8)) / 2);
       if (button("Try again##retry", Variant::primary, "refresh", false, retry_width, 30, focus_ring)) {
@@ -430,8 +435,9 @@ bool update_badge(ViewEnv& env, bool compact, bool with_label) {
         ImGui::CloseCurrentPopup();
       }
     } else {
-      centre(text_width(fonts().strong, "UPDATE AVAILABLE"));
-      text(fonts().strong, pal().accent, "UPDATE AVAILABLE");
+      const std::string heading = i18n::tr("UPDATE AVAILABLE");
+      centre(text_width(fonts().strong, heading));
+      text(fonts().strong, pal().accent, heading);
       ImGui::Dummy(ImVec2(0, px(4)));
       centre(text_width(fonts().strong, running) + px(8) + px(14) + px(8) + text_width(fonts().strong, to));
       text(fonts().strong, pal().muted, running);
@@ -553,7 +559,10 @@ void titlebar(ViewEnv& env, const std::string& title, const std::function<void()
     const float tw = text_width(fonts().strong, digit);
     draw->AddText(fonts().strong, digit_size, ImVec2(min.x + (box - tw) / 2, min.y + (box - digit_size) / 2),
                   on ? p.on_accent : (profile ? (hovered ? p.ink : p.muted) : with_alpha(p.muted, 0.4f)), digit.c_str());
-    if (profile) tooltip("Profile " + digit + " \xC2\xB7 " + format_span(profile->buffer_seconds) + " \xC2\xB7 " + std::to_string(profile->capture_fps) + " fps");
+    if (profile) {
+      tooltip(i18n::trf("Profile {0} · {1} · {2} fps",
+                        {digit, format_span(profile->buffer_seconds), std::to_string(profile->capture_fps)}));
+    }
     if (pressed && profile && !on) apply_profile(env, index);
   }
   draw->AddRect(ImVec2(x, top), ImVec2(x + box * 4, top + box), p.line);
@@ -582,7 +591,10 @@ void titlebar(ViewEnv& env, const std::string& title, const std::function<void()
     const float room = region_r - region_l;
     float total = 0.0f;
     std::string target, resolution, rate;
-    const std::string perf_label = "performance mode on";
+    const std::string perf_label = i18n::tr("performance mode on");
+    const std::string bar_word = state == "off" ? i18n::tr("buffer off")
+                                 : state == "starting" ? i18n::tr("starting")
+                                                       : i18n::tr("connecting");
     bool with_name = false, with_rate = false;
     if (on && perf) {
       total = text_width(fonts().strong, perf_label);
@@ -595,7 +607,7 @@ void titlebar(ViewEnv& env, const std::string& title, const std::function<void()
       with_name = !target.empty() && name_w + pad * 2 + 1 + res_w + (with_rate ? pad * 2 + 1 + fps_w : 0.0f) <= room;
       total = (with_name ? name_w + pad * 2 + 1 : 0.0f) + res_w + (with_rate ? pad * 2 + 1 + fps_w : 0.0f);
     } else {
-      total = text_width(small, state == "off" ? "buffer off" : state == "starting" ? "starting" : "connecting");
+      total = text_width(small, bar_word);
     }
     if (total > 0.0f && total <= room) {
       float left = std::floor(origin.x + (width - total) / 2);
@@ -621,10 +633,8 @@ void titlebar(ViewEnv& env, const std::string& title, const std::function<void()
           divider(cursor);
           draw->AddText(small, size, ImVec2(cursor + pad + 1, y), p.muted, rate.c_str());
         }
-      } else if (state == "off") {
-        draw->AddText(small, size, ImVec2(cursor, y), p.muted, "buffer off");
       } else {
-        draw->AddText(small, size, ImVec2(cursor, y), p.muted, state == "starting" ? "starting" : "connecting");
+        draw->AddText(small, size, ImVec2(cursor, y), p.muted, bar_word.c_str());
       }
       for (const float edge : {left - tail, left + total + tail})
         draw->AddLine(ImVec2(edge - px(5), origin.y + height - px(10)), ImVec2(edge + px(5), origin.y + px(10)), p.accent, px(2));
@@ -937,7 +947,7 @@ void media_menu(ViewEnv& env, const char* popup_id, const UiMedia& item, const s
       const ImU32 glyph = entry.danger ? pal().danger : entry.lead ? pal().accent : pal().muted;
       draw_icon(draw, entry.icon, ImVec2(pos.x + px(8), pos.y + (h - px(13)) / 2), px(13), glyph);
       draw->AddText(fonts().body, fonts().body->LegacySize, ImVec2(pos.x + px(28), pos.y + (h - fonts().body->LegacySize) / 2), color,
-                    entry.label);
+                    i18n::tr(entry.label));
     }
     ImGui::EndDisabled();
     shift_since(ImGui::GetWindowDrawList(), pop_v, 0.0f, px(6) * (1.0f - pop_t));  // C9: the menu rises 6 px as it fades in
@@ -985,7 +995,7 @@ void session_menu(ViewEnv& env, const char* popup_id, bool armed, const std::fun
       draw_icon(draw, entry.icon, ImVec2(pos.x + px(8), pos.y + (h - px(13)) / 2), px(13),
                 entry.danger ? pal().danger : pal().muted);
       draw->AddText(fonts().body, fonts().body->LegacySize, ImVec2(pos.x + px(28), pos.y + (h - fonts().body->LegacySize) / 2),
-                    entry.danger ? pal().danger : pal().ink, entry.label);
+                    entry.danger ? pal().danger : pal().ink, i18n::tr(entry.label));
     }
     ImGui::EndDisabled();
     shift_since(ImGui::GetWindowDrawList(), pop_v, 0.0f, px(6) * (1.0f - pop_t));  // C9: the menu rises 6 px as it fades in
@@ -1078,7 +1088,9 @@ bool begin_dialog(const char* id, const std::string& title, bool& open, float wi
       ImGui::BeginDisabled(true);
       if (sheet_leaving_of(popup_id) >= 1.0f) open = false;  // done: the popup was closed inside, and the owner may stop drawing it
     }
-    dialog_titles().push_back(lower_ascii(title));
+    // The key the dialog was opened with, in its own spelling: the lookup happens on this, and only the drawn
+    // title is folded to lower case (see end_dialog).
+    dialog_titles().push_back(title);
     ImGui::Dummy(ImVec2(0, px(2)));
     if (height > 0) {
       // The body scrolls inside the sheet (wheel included); the button row is drawn outside it, at the foot.
@@ -1104,7 +1116,10 @@ void end_dialog() {
   }
   const ImVec2 min = ImGui::GetWindowPos();
   const ImVec2 max(min.x + ImGui::GetWindowSize().x, min.y + ImGui::GetWindowSize().y);
-  const std::string title = dialog_titles().empty() ? std::string() : dialog_titles().back();
+  const std::string key = dialog_titles().empty() ? std::string() : dialog_titles().back();
+  // Look the title up as the caller spelled it, then fold the drawn word to lower case: folding first meant a
+  // translated title was never found (the dictionary's keys are the callers' own text).
+  const std::string title = lower_ascii(i18n::tr(key));
   if (!dialog_titles().empty()) dialog_titles().pop_back();
   ImDrawList* draw = ImGui::GetWindowDrawList();
   const float border = px(2);
@@ -1114,7 +1129,7 @@ void end_dialog() {
   if (!title.empty()) {
     ImFont* font = fonts().strong;
     const float x = min.x + px(16), w = text_width(font, title);
-    const bool share = title == "share clip" || title == "share image";
+    const bool share = key == "Share clip" || key == "Share image";
     const float mark = share ? text_width(font, " //") : 0;
     draw->AddRectFilled(ImVec2(x - px(6), min.y - font->LegacySize / 2), ImVec2(x + w + mark + px(6), min.y + border + 1), pal().surface);
     const float y = std::floor(min.y - font->LegacySize / 2 - px(1));
@@ -1188,7 +1203,7 @@ void hotkey_recorder(ViewEnv& env) {
   };
   const std::string label = hotkey_label(panel.recording);
   const bool controller = panel.recorder_controller;
-  const std::string title = controller ? "Set controller hotkey: " + label : "Set hotkey: " + label;
+  const std::string title = controller ? i18n::trf("Set controller hotkey: {0}", {label}) : i18n::trf("Set hotkey: {0}", {label});
   if (begin_dialog("##recorder", title, open)) {
     if (controller) {
       const std::string live = env.store.pad_capture;
@@ -1241,7 +1256,7 @@ void hotkey_recorder(ViewEnv& env) {
     // standing still until a whole combination arrives.
     const std::string value = panel.recorded_chord.empty() && !controller ? panel.recorder_preview : panel.recorded_chord;
     if (value.empty()) {
-      const std::string prompt = controller ? "Press controller buttons" : "Press the keys for " + label;
+      const std::string prompt = controller ? i18n::tr("Press controller buttons") : i18n::trf("Press the keys for {0}", {label});
       const float tw = text_width(fonts().body, prompt);
       draw->AddText(fonts().body, fonts().body->LegacySize, ImVec2(pos.x + (w - tw) / 2, pos.y + (h - fonts().body->LegacySize) / 2),
                     pal().faint, prompt.c_str());
@@ -1278,14 +1293,14 @@ void hotkey_recorder(ViewEnv& env) {
       ImGui::SetCursorScreenPos(after);
     }
     // What a chord may be, said in the place one is chosen, not on the page behind it.
-    const std::string limits = controller ? "Max 4 buttons" : "Max 3 keys";
+    const std::string limits = controller ? i18n::tr("Max 4 buttons") : i18n::tr("Max 3 keys");
     const float limits_w = text_width(fonts().small, limits);
     draw->AddText(fonts().small, fonts().small->LegacySize,
                   ImVec2(pos.x + w - limits_w - px(10), pos.y + h - fonts().small->LegacySize - px(6)), pal().faint,
                   limits.c_str());
     const std::string current = env.store.chord(panel.recording, controller);
     if (!panel.recorded_problem.empty()) text_wrapped(fonts().small, pal().warn, panel.recorded_problem, ImGui::GetContentRegionAvail().x);
-    else text(fonts().small, pal().faint, "Now: " + (current.empty() ? std::string("not set") : current));
+    else text(fonts().small, pal().faint, i18n::trf("Now: {0}", {current.empty() ? i18n::tr("not set") : current}));
     // A lone key is allowed only for the keys lone_key_allowed names, and is saved only after the row says what it
     // costs: it fires in every app, the game included, and can take another app's own shortcut with it.
     UINT lone_modifiers = 0, lone_key = 0;
@@ -1527,14 +1542,14 @@ void share_sheet(ViewEnv& env) {
     std::string facts = format_bytes(size);
     ImU32 facts_color = pal().muted;
     if (state == "preparing") {
-      facts = "Looking\xE2\x80\xA6";
+      facts = i18n::tr("Looking…");
     } else if (state == "fitting") {
-      facts = "Fitting " + std::to_string(static_cast<int>(job["progress"].as_double() * 100)) + "%";
+      facts = i18n::trf("Fitting {0}%", {std::to_string(static_cast<int>(job["progress"].as_double() * 100))});
     } else if (state == "failed") {
-      facts = "Not prepared";
+      facts = i18n::tr("Not prepared");
       facts_color = pal().danger;
     } else if (!job["copy"].as_bool() && job["bytes"].as_double() > 0) {
-      facts = format_bytes(size) + " to " + format_bytes(job["bytes"].as_double());
+      facts = i18n::trf("{0} to {1}", {format_bytes(size), format_bytes(job["bytes"].as_double())});
     }
     const float facts_w = text_width(fonts().small, facts);
     text_ellipsis(fonts().strong, pal().ink, file_stem(panel.sharing.file), std::max(px(40), width - facts_w - px(12)));
@@ -1544,7 +1559,7 @@ void share_sheet(ViewEnv& env) {
     ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + fonts().strong->LegacySize + px(12)));
   }
   if (state == "failed") {
-    text_wrapped(fonts().small, pal().danger, job["error"].as_string("It could not be prepared"), width);
+    text_wrapped(fonts().small, pal().danger, i18n::tr(job["error"].as_string("It could not be prepared")), width);
     ImGui::Dummy(ImVec2(0, px(4)));
   }
 
@@ -1588,9 +1603,7 @@ void share_sheet(ViewEnv& env) {
       const int64_t left = live["expires"].as_int() - static_cast<int64_t>(std::time(nullptr));
       const int64_t viewers = live["viewers"].as_int();
       const int64_t watching = live["watching"].as_int();
-      std::string line = "Live, ";
-      line += link_activity(static_cast<int>(watching), static_cast<int>(viewers));
-      line += ", " + link_expiry(left);
+      const std::string line = i18n::trf("Live, {0}, {1}", {link_activity(static_cast<int>(watching), static_cast<int>(viewers)), link_expiry(left)});
       const ImVec2 at = row_words(fonts().strong, line, pal().accent);
       ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + line_h));
       // The one thing the sharer can act on: a cap they set, or a relay that is why the send is slow.
@@ -1600,7 +1613,7 @@ void share_sheet(ViewEnv& env) {
         text_wrapped(fonts().small, live["via"].as_string() == "relay" ? pal().warn : pal().faint, advice, width);
       }
     } else {
-      const ImVec2 at = row_words(fonts().strong, "Link lasts", pal().ink);
+      const ImVec2 at = row_words(fonts().strong, i18n::tr("Link lasts"), pal().ink);
       // Four windows, each a quarter of the strip: 1, 4, 12 and 24 hours.
       const int windows[4] = {60, 240, 720, 1440};
       const float chips = std::floor(std::min(px(248), width * 0.64f));
@@ -1617,19 +1630,19 @@ void share_sheet(ViewEnv& env) {
       ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + line_h));
     }
     ImGui::Dummy(ImVec2(0, px(2)));
-    text_wrapped(fonts().small, pal().faint, "Your friend needs BuffrX installed to open it.", width);
+    text_wrapped(fonts().small, pal().faint, i18n::tr("Your friend needs BuffrX installed to open it."), width);
   } else {
     // Copy puts the file on the clipboard for any chat; Post sends it to the channel set in Settings. Both send what is
     // prepared here, so the size choice applies to both.
     const bool plan_copy = job["plan_copy"].as_bool();
     const std::string limit_text = format_bytes(static_cast<double>(job["limit_bytes"].as_int(static_cast<int64_t>(panel.share_limit) * 1024 * 1024)));
     std::string hint;
-    if (state == "preparing") hint = "Checking the size\xE2\x80\xA6";
-    else if (!panel.sharing.clip) hint = fits ? "The image goes as it is." : "The image is over the upload limit.";
-    else if (plan_copy) hint = panel.share_fit ? "Already under " + limit_text + ": it goes as it is." : "It goes as it is.";
-    else if (panel.share_fit) hint = "Made to fit " + limit_text + ". " + share_quality(false, job["kept"].as_double(1.0)) + ".";
-    else if (!plan_possible) hint = "Too long for " + limit_text + ". Trim it first.";
-    else hint = "Turn it on to send about " + std::to_string(job["plan_height"].as_int()) + "p under " + limit_text + ".";
+    if (state == "preparing") hint = i18n::tr("Checking the size…");
+    else if (!panel.sharing.clip) hint = fits ? i18n::tr("The image goes as it is.") : i18n::tr("The image is over the upload limit.");
+    else if (plan_copy) hint = panel.share_fit ? i18n::trf("Already under {0}: it goes as it is.", {limit_text}) : i18n::tr("It goes as it is.");
+    else if (panel.share_fit) hint = i18n::trf("Made to fit {0}. {1}.", {limit_text, share_quality(false, job["kept"].as_double(1.0))});
+    else if (!plan_possible) hint = i18n::trf("Too long for {0}. Trim it first.", {limit_text});
+    else hint = i18n::trf("Turn it on to send about {0}p under {1}.", {std::to_string(job["plan_height"].as_int()), limit_text});
     const bool locked = posting || state == "preparing" || !plan_possible;
     const bool on = panel.share_fit && plan_possible;
     const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -1639,7 +1652,7 @@ void share_sheet(ViewEnv& env) {
       open_share(env, panel.sharing, panel.share_limit);
     }
     ImGui::SetCursorScreenPos(at);
-    row_words(fonts().strong, "Shrink for Discord", locked && !on ? pal().muted : pal().ink, px(30));
+    row_words(fonts().strong, i18n::tr("Shrink for Discord"), locked && !on ? pal().muted : pal().ink, px(30));
     // The limit it fits: Discord's free one by default, a boosted server's or Nitro's. A limit set by hand in config.json
     // shows as a fifth choice, so the row never claims one it is not.
     const std::vector<int> choices = share_limit_choices();
@@ -1664,14 +1677,14 @@ void share_sheet(ViewEnv& env) {
     ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + line_h + px(2)));
     const bool not_posted = state == "ready" && job.has("error");
     std::string status = hint;
-    if (not_posted) status = "Post: " + job["error"].as_string();
-    else if (posting) status = job["progress"].as_double() >= 1.0 ? "Upload sent. Waiting for Discord to confirm."
-                         : "Uploading to " + job["destination"].as_string() + ": " + std::to_string(static_cast<int>(job["progress"].as_double() * 100)) + "%";
-    else if (state == "posted") status = "Posted to " + job["destination"].as_string() + ". Discord confirmed the post.";
+    if (not_posted) status = i18n::trf("Post: {0}", {job["error"].as_string()});
+    else if (posting) status = job["progress"].as_double() >= 1.0 ? i18n::tr("Upload sent. Waiting for Discord to confirm.")
+                         : i18n::trf("Uploading to {0}: {1}%", {job["destination"].as_string(), std::to_string(static_cast<int>(job["progress"].as_double() * 100))});
+    else if (state == "posted") status = i18n::trf("Posted to {0}. Discord confirmed the post.", {job["destination"].as_string()});
     text_wrapped(fonts().small, not_posted ? pal().warn : state == "posted" ? pal().ok : pal().faint, status, width);
     if (hook) {
       ImGui::Dummy(ImVec2(0, px(6)));
-      const ImVec2 destination_at = row_words(fonts().strong, "Server", pal().ink);
+      const ImVec2 destination_at = row_words(fonts().strong, i18n::tr("Server"), pal().ink);
       const float picker_w = std::min(px(230), width * 0.7f);
       ImGui::SetCursorScreenPos(ImVec2(destination_at.x + width - picker_w, destination_at.y));
       if (select("##sharedestination", hook_names, chosen_hook, unpx(picker_w), posting) && chosen_hook < static_cast<int>(hooks.size())) {
@@ -1681,7 +1694,7 @@ void share_sheet(ViewEnv& env) {
       text_field("##sharemessage", panel.share_message, unpx(width), "Message (optional)", 300);
     } else {
       ImGui::Dummy(ImVec2(0, px(6)));
-      text_wrapped(fonts().small, pal().faint, "Add a server in Settings > Sharing to post to Discord.", width);
+      text_wrapped(fonts().small, pal().faint, i18n::tr("Add a server in Settings > Sharing to post to Discord."), width);
     }
   }
   fade_since(draw, tab_v, tab_t);
@@ -1752,9 +1765,12 @@ void share_sheet(ViewEnv& env) {
     }
     if (hook) {
       ImGui::SameLine();
-      const std::string post_label = posting ? (job["progress"].as_double() >= 1.0 ? "Confirming...##post"
-                                                : "Posting " + std::to_string(static_cast<int>(job["progress"].as_double() * 100)) + "%##post")
-                                             : state == "posted" ? "Post again##post" : "Post##post";
+      const std::string post_text =
+          posting ? (job["progress"].as_double() >= 1.0
+                         ? i18n::tr("Confirming...")
+                         : i18n::trf("Posting {0}%", {std::to_string(static_cast<int>(job["progress"].as_double() * 100))}))
+                  : state == "posted" ? i18n::tr("Post again") : i18n::tr("Post");
+      const std::string post_label = post_text + "##post";
       if (dialog_button(post_label.c_str(), Variant::primary, posting ? nullptr : "share", !ready || !fits, unpx(action_w), 34)) {
         Json args = Json::object();
         args.set("id", Json(id));
@@ -1798,7 +1814,7 @@ void link_offer_sheet(ViewEnv& env) {
   const int64_t left = panel.link_offer_expires - static_cast<int64_t>(std::time(nullptr));
   const float width = ImGui::GetContentRegionAvail().x;
   if (left <= 0) {
-    text_wrapped(fonts().body, pal().muted, "You copied a BuffrX link, but it has expired. Ask your friend for a new one.", width);
+    text_wrapped(fonts().body, pal().muted, i18n::tr("You copied a BuffrX link, but it has expired. Ask your friend for a new one."), width);
     align_right(px(90));
     if (dialog_button("OK##linkoffer", Variant::primary, nullptr, false, 90) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
       panel.link_offer.clear();
@@ -1808,7 +1824,8 @@ void link_offer_sheet(ViewEnv& env) {
     return;
   }
   text_wrapped(fonts().body, pal().muted,
-               "You copied a BuffrX link. The clip comes straight from your friend's PC while it is on (" + link_expiry(left) + ").",
+               i18n::trf("You copied a BuffrX link. The clip comes straight from your friend's PC while it is on ({0}).",
+                         {link_expiry(left)}),
                width);
   align_right(px(90) + px(120) + ImGui::GetStyle().ItemSpacing.x);
   if (dialog_button("Not now##linkoffer", Variant::ghost, nullptr, false, 90) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
@@ -1830,10 +1847,10 @@ void link_offer_sheet(ViewEnv& env) {
 // The failing reasons that are the engine's own (link.cpp), in words. Everything else the sheet knows
 // is link_failure()'s.
 std::string receive_failure_text(const std::string& reason) {
-  if (reason == "unresponsive") return "Your friend's PC stopped responding, so the clip did not arrive. Try again.";
-  if (reason == "incomplete") return "The clip arrived incomplete, so it was thrown away. Try again.";
-  if (reason == "corrupt") return "The clip arrived damaged, so it was thrown away. Try again.";
-  if (reason == "helper") return "Sharing stopped unexpectedly. Try again.";
+  if (reason == "unresponsive") return i18n::tr("Your friend's PC stopped responding, so the clip did not arrive. Try again.");
+  if (reason == "incomplete") return i18n::tr("The clip arrived incomplete, so it was thrown away. Try again.");
+  if (reason == "corrupt") return i18n::tr("The clip arrived damaged, so it was thrown away. Try again.");
+  if (reason == "helper") return i18n::tr("Sharing stopped unexpectedly. Try again.");
   return link_failure(reason);
 }
 
@@ -1882,7 +1899,7 @@ void receive_sheet(ViewEnv& env) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     spinner(ImGui::GetWindowDrawList(), ImVec2(at.x + px(7), at.y + fonts().body->LegacySize / 2), px(6), pal().accent);
     ImGui::SetCursorScreenPos(ImVec2(at.x + px(20), at.y));
-    text(fonts().body, pal().muted, "Finding the clip\xE2\x80\xA6");
+    text(fonts().body, pal().muted, i18n::tr("Finding the clip…"));
     align_right(px(90));
     if (dialog_button("Cancel##receive", Variant::ghost, nullptr, false, 90)) command("link.cancel", false, false);
   } else if (state == "retrying") {
@@ -1892,11 +1909,11 @@ void receive_sheet(ViewEnv& env) {
     spinner(ImGui::GetWindowDrawList(), ImVec2(at.x + px(7), at.y + fonts().body->LegacySize / 2), px(6), pal().accent);
     ImGui::SetCursorScreenPos(ImVec2(at.x + px(20), at.y));
     text(fonts().body, pal().muted,
-         "Trying again\xE2\x80\xA6 attempt " + std::to_string(attempt) + " of " + std::to_string(tries));
+         i18n::trf("Trying again… attempt {0} of {1}", {std::to_string(attempt), std::to_string(tries)}));
     align_right(px(90));
     if (dialog_button("Cancel##receive", Variant::ghost, nullptr, false, 90)) command("link.cancel", false, false);
   } else if (state == "asking") {
-    text_wrapped(fonts().body, pal().muted, "This clip is " + format_bytes(size) + ". Download it to your clips?", width);
+    text_wrapped(fonts().body, pal().muted, i18n::trf("This clip is {0}. Download it to your clips?", {format_bytes(size)}), width);
     align_right(px(90) + px(110) + ImGui::GetStyle().ItemSpacing.x);
     if (dialog_button("Not now##receive", Variant::ghost, nullptr, false, 90)) command("link.answer", false, true);
     ImGui::SameLine();
@@ -1906,9 +1923,10 @@ void receive_sheet(ViewEnv& env) {
     level_bar(unpx(width), size > 0 ? static_cast<float>(bytes / size) : 0.0f);
     // The route is worth saying when it is the slow one: a relay carries a fraction of a direct path.
     const std::string via = shown["via"].as_string();
-    const std::string route = via == "relay" ? " \xC2\xB7 through a relay, slower" : "";
-    text(fonts().small, pal().faint,
-         format_bytes(bytes) + " of " + format_bytes(size) + route + " \xC2\xB7 it plays as soon as it arrives");
+    std::string line = i18n::trf("{0} of {1}", {format_bytes(bytes), format_bytes(size)});
+    if (via == "relay") line += " " + i18n::tr("· through a relay, slower");
+    line += " " + i18n::tr("· it plays as soon as it arrives");
+    text(fonts().small, pal().faint, line);
     align_right(px(90));
     if (dialog_button("Cancel##receive", Variant::ghost, nullptr, false, 90)) command("link.cancel", false, false);
   } else {
@@ -2136,8 +2154,9 @@ void keys_sheet(ViewEnv& env) {
   const Palette& p = pal();
 
   auto put = [&](ImFont* font, ImU32 color, ImVec2 at, const char* value, float wrap) {
-    draw->AddText(font, font->LegacySize, at, color, value, nullptr, wrap);
-    return font->CalcTextSizeA(font->LegacySize, FLT_MAX, wrap, value).y;
+    const std::string shown = i18n::tr(value);
+    draw->AddText(font, font->LegacySize, at, color, shown.c_str(), nullptr, wrap);
+    return font->CalcTextSizeA(font->LegacySize, FLT_MAX, wrap, shown.c_str()).y;
   };
 
   const float nav_w = px(222);
@@ -2148,8 +2167,9 @@ void keys_sheet(ViewEnv& env) {
   const float nav_gap = px(4);
 
   auto heading = [&](const char* value, ImVec2 at, float width, ImU32 color) {
-    draw->AddText(fonts().label, fonts().label->LegacySize, at, color, value);
-    const float text_w = text_width(fonts().label, value);
+    const std::string shown = i18n::tr(value);
+    draw->AddText(fonts().label, fonts().label->LegacySize, at, color, shown.c_str());
+    const float text_w = text_width(fonts().label, shown);
     const float line_y = at.y + fonts().label->LegacySize * 0.5f;
     draw->AddLine(ImVec2(at.x + text_w + px(10), line_y), ImVec2(at.x + width, line_y), p.line, 1.0f);
   };
@@ -2157,7 +2177,7 @@ void keys_sheet(ViewEnv& env) {
   // The sheet's own name and promise, in the section column, as a guide's cover. The right side starts at the same
   // height so the two columns read across.
   float nav_y = start.y;
-  draw->AddText(fonts().title, fonts().title->LegacySize, ImVec2(start.x, nav_y), p.ink, "buffrx help");
+  draw->AddText(fonts().title, fonts().title->LegacySize, ImVec2(start.x, nav_y), p.ink, i18n::tr("buffrx help"));
   nav_y += fonts().title->LegacySize + px(4);
   nav_y += put(fonts().small, p.muted, ImVec2(start.x, nav_y), "Quick guides for every part of BuffrX.", nav_w);
   nav_y += px(13);
@@ -2190,9 +2210,11 @@ void keys_sheet(ViewEnv& env) {
   const float title_h = fonts().display->LegacySize;
   const float text_h = title_h + px(4) + fonts().small->LegacySize;
   const float text_y = y + (cover_h - text_h) * 0.5f;
-  draw->AddText(fonts().display, title_h, ImVec2(text_x, text_y), p.ink, g.title);
+  const std::string cover_title = i18n::tr(g.title);
+  const std::string cover_subtitle = i18n::tr(g.subtitle);
+  draw->AddText(fonts().display, title_h, ImVec2(text_x, text_y), p.ink, cover_title.c_str());
   draw->AddText(fonts().small, fonts().small->LegacySize, ImVec2(text_x, text_y + title_h + px(4)), p.muted,
-                g.subtitle, nullptr, detail_w - (text_x - dx) - cover_pad);
+                cover_subtitle.c_str(), nullptr, detail_w - (text_x - dx) - cover_pad);
   y += cover_h + px(12);
 
   // A section header opens and closes its body. The chevron and the cursor are the only states it needs.
@@ -2210,7 +2232,7 @@ void keys_sheet(ViewEnv& env) {
                         with_alpha(p.accent, hovered ? 0.12f : 0.07f));
     draw->AddRect(at, ImVec2(dx + detail_w, y + px(38)), p.line, 0, 0, 1.0f);
     draw_icon(draw, icon, ImVec2(dx + px(12), y + px(11)), px(16), p.accent);
-    draw->AddText(fonts().strong, fonts().strong->LegacySize, ImVec2(dx + px(38), y + px(10)), p.ink, title);
+    draw->AddText(fonts().strong, fonts().strong->LegacySize, ImVec2(dx + px(38), y + px(10)), p.ink, i18n::tr(title));
     draw_icon(draw, open ? "chevronUp" : "chevronDown", ImVec2(dx + detail_w - px(22), y + px(12)), px(14),
               hovered ? p.ink : p.muted, 1.4f);
     y += px(38);
@@ -2219,11 +2241,12 @@ void keys_sheet(ViewEnv& env) {
 
   if (section(0, "layers", "overview")) {
     const float inner_w = detail_w - px(24);
-    const float text_h = fonts().small->CalcTextSizeA(fonts().small->LegacySize, FLT_MAX, inner_w, g.overview).y;
+    const std::string overview = i18n::tr(g.overview);
+    const float text_h = fonts().small->CalcTextSizeA(fonts().small->LegacySize, FLT_MAX, inner_w, overview.c_str()).y;
     const float box_h = text_h + px(24);
     draw->AddRectFilled(ImVec2(dx, y), ImVec2(dx + detail_w, y + box_h), p.canvas);
     draw->AddRect(ImVec2(dx, y), ImVec2(dx + detail_w, y + box_h), p.line, 0, 0, 1.0f);
-    put(fonts().small, p.muted, ImVec2(dx + px(12), y + px(12)), g.overview, inner_w);
+    put(fonts().small, p.muted, ImVec2(dx + px(12), y + px(12)), overview.c_str(), inner_w);
     y += box_h + px(10);
   } else {
     y += px(10);
@@ -2235,16 +2258,18 @@ void keys_sheet(ViewEnv& env) {
     const float text_w = detail_w - (text_x - dx) - px(12);
     for (int i = 0; i < g.step_count; ++i) {
       const Step& step = g.steps[i];
+      const std::string step_title = i18n::tr(step.title);
+      const std::string step_body = i18n::tr(step.body);
       const float title_h = fonts().strong->LegacySize;
-      const float body_h = fonts().small->CalcTextSizeA(fonts().small->LegacySize, FLT_MAX, text_w, step.body).y;
+      const float body_h = fonts().small->CalcTextSizeA(fonts().small->LegacySize, FLT_MAX, text_w, step_body.c_str()).y;
       const float card_h = std::max(tile_sz, title_h + px(6) + body_h) + px(24);
       draw->AddRectFilled(ImVec2(dx, y), ImVec2(dx + detail_w, y + card_h), p.canvas);
       draw->AddRect(ImVec2(dx, y), ImVec2(dx + detail_w, y + card_h), p.line, 0, 0, 1.0f);
       const ImVec2 tile(dx + px(12), y + (card_h - tile_sz) * 0.5f);
       draw->AddRectFilled(tile, ImVec2(tile.x + tile_sz, tile.y + tile_sz), with_alpha(p.accent, 0.10f));
       draw_icon(draw, step_icons[panel.help_section][i], ImVec2(tile.x + px(10), tile.y + px(10)), px(18), p.accent);
-      draw->AddText(fonts().strong, fonts().strong->LegacySize, ImVec2(text_x, y + px(12)), p.ink, step.title);
-      put(fonts().small, p.muted, ImVec2(text_x, y + px(12) + title_h + px(6)), step.body, text_w);
+      draw->AddText(fonts().strong, fonts().strong->LegacySize, ImVec2(text_x, y + px(12)), p.ink, step_title.c_str());
+      put(fonts().small, p.muted, ImVec2(text_x, y + px(12) + title_h + px(6)), step_body.c_str(), text_w);
       y += card_h + px(8);
     }
     y += px(2);
@@ -2255,12 +2280,13 @@ void keys_sheet(ViewEnv& env) {
   if (section(2, "info", "tips")) {
     const float text_x = dx + px(28);
     const float inner_w = detail_w - px(40);
-    const float text_h = fonts().small->CalcTextSizeA(fonts().small->LegacySize, FLT_MAX, inner_w, g.tips).y;
+    const std::string tips = i18n::tr(g.tips);
+    const float text_h = fonts().small->CalcTextSizeA(fonts().small->LegacySize, FLT_MAX, inner_w, tips.c_str()).y;
     const float box_h = text_h + px(24);
     draw->AddRectFilled(ImVec2(dx, y), ImVec2(dx + detail_w, y + box_h), p.canvas);
     draw->AddRect(ImVec2(dx, y), ImVec2(dx + detail_w, y + box_h), p.line, 0, 0, 1.0f);
     draw->AddRectFilled(ImVec2(dx + px(14), y + px(17)), ImVec2(dx + px(19), y + px(22)), p.accent);
-    put(fonts().small, p.muted, ImVec2(text_x, y + px(12)), g.tips, inner_w);
+    put(fonts().small, p.muted, ImVec2(text_x, y + px(12)), tips.c_str(), inner_w);
     y += box_h + px(10);
   }
 
@@ -2290,7 +2316,7 @@ void keys_sheet(ViewEnv& env) {
               selected ? p.accent : p.muted);
     draw->AddText(fonts().strong, fonts().strong->LegacySize,
                   ImVec2(tile.x + px(46), row_y + (nav_row_h - fonts().strong->LegacySize) * 0.5f),
-                  selected ? p.accent : p.ink, guides[i].title);
+                  selected ? p.accent : p.ink, i18n::tr(guides[i].title));
     if (selected || hovered) {
       draw_icon(draw, "chevronRight", ImVec2(start.x + nav_w - px(18), row_y + (nav_row_h - px(12)) * 0.5f), px(12),
                 selected ? p.accent : p.muted, 1.4f);
@@ -2378,29 +2404,30 @@ void keybinds_sheet(ViewEnv& env) {
   const float seam_x = start.x + col_w + col_gap * 0.5f;
 
   draw->AddText(fonts().small, fonts().small->LegacySize, start, p.muted,
-                "Every way to control BuffrX from a keyboard, grouped by where it works.");
+                i18n::tr("Every way to control BuffrX from a keyboard, grouped by where it works."));
   float ly = start.y + fonts().small->LegacySize + px(12);
   float ry = ly;
 
   auto heading = [&](const char* title, float x, float& y) {
     y += px(10);
-    draw->AddText(fonts().label, fonts().label->LegacySize, ImVec2(x, y), p.ink, title);
-    const float text_w = text_width(fonts().label, title);
+    const std::string shown = i18n::tr(title);
+    draw->AddText(fonts().label, fonts().label->LegacySize, ImVec2(x, y), p.ink, shown.c_str());
+    const float text_w = text_width(fonts().label, shown);
     draw->AddLine(ImVec2(x + text_w + px(10), y + fonts().label->LegacySize * 0.5f),
                   ImVec2(x + col_w, y + fonts().label->LegacySize * 0.5f), p.line, 1.0f);
     y += px(18);
   };
   auto nav_row = [&](const Bind& bind, float x, float& y) {
     draw->AddText(fonts().small, fonts().small->LegacySize, ImVec2(x + px(8), y + px(4)), p.accent, bind.key);
-    draw->AddText(fonts().small, fonts().small->LegacySize, ImVec2(x + key_w + px(8), y + px(4)), p.muted, bind.what);
+    draw->AddText(fonts().small, fonts().small->LegacySize, ImVec2(x + key_w + px(8), y + px(4)), p.muted, i18n::tr(bind.what));
     y += nav_h;
     draw->AddLine(ImVec2(x, y), ImVec2(x + col_w, y), with_alpha(p.line, 0.35f), 1.0f);
   };
 
   heading("hotkeys", left_x, ly);
-  draw->AddText(fonts().label, fonts().label->LegacySize, ImVec2(left_x + px(8), ly), p.muted, "action");
-  draw->AddText(fonts().label, fonts().label->LegacySize, ImVec2(left_x + px(160), ly), p.muted, "keyboard");
-  draw->AddText(fonts().label, fonts().label->LegacySize, ImVec2(left_x + px(270), ly), p.muted, "controller");
+  draw->AddText(fonts().label, fonts().label->LegacySize, ImVec2(left_x + px(8), ly), p.muted, i18n::tr("action"));
+  draw->AddText(fonts().label, fonts().label->LegacySize, ImVec2(left_x + px(160), ly), p.muted, i18n::tr("keyboard"));
+  draw->AddText(fonts().label, fonts().label->LegacySize, ImVec2(left_x + px(270), ly), p.muted, i18n::tr("controller"));
   ly += px(18);
   for (const HotkeyDefault& row : kHotkeyDefaults) {
     const char* action = row.action;
@@ -2409,9 +2436,9 @@ void keybinds_sheet(ViewEnv& env) {
     const std::string key = env.store.chord(action);
     const std::string pad = env.store.chord(action, true);
     draw->AddText(fonts().small, fonts().small->LegacySize, ImVec2(left_x + px(160), ly + px(6)),
-                  key.empty() ? p.faint : p.ink, key.empty() ? "unset" : key.c_str());
+                  key.empty() ? p.faint : p.ink, key.empty() ? i18n::tr("unset") : key.c_str());
     draw->AddText(fonts().small, fonts().small->LegacySize, ImVec2(left_x + px(270), ly + px(6)),
-                  pad.empty() ? p.faint : p.muted, pad.empty() ? "unset" : pad.c_str());
+                  pad.empty() ? p.faint : p.muted, pad.empty() ? i18n::tr("unset") : pad.c_str());
     ly += row_h;
     draw->AddLine(ImVec2(left_x, ly), ImVec2(left_x + col_w, ly), with_alpha(p.line, 0.45f), 1.0f);
   }
@@ -2427,7 +2454,7 @@ void keybinds_sheet(ViewEnv& env) {
   draw->AddLine(ImVec2(seam_x, start.y + fonts().small->LegacySize + px(12)), ImVec2(seam_x, body_bottom), p.line, 1.0f);
   const float footer_y = body_bottom + px(14);
   draw->AddText(fonts().small, fonts().small->LegacySize, ImVec2(start.x, footer_y), p.muted,
-                "Click a row in Settings > Hotkeys to change a hotkey.");
+                i18n::tr("Click a row in Settings > Hotkeys to change a hotkey."));
   const float buttons_y = footer_y + px(24);
   ImGui::SetCursorScreenPos(ImVec2(start.x + body_w - px(90), buttons_y));
   if (dialog_button("Close##keybinds", Variant::primary, nullptr, false, 90) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
@@ -2446,7 +2473,7 @@ void media_dialogs(ViewEnv& env) {
   PanelState& panel = env.panel;
   if (begin_dialog("##stopbuffer", "Stop buffer?", panel.buffer_stop_open, 560)) {
     text_wrapped(fonts().body, pal().muted,
-                 "Stopping the buffer also ends this Timeline session. Footage already recorded stays in Timeline and can still be saved.",
+                 i18n::tr("Stopping the buffer also ends this Timeline session. Footage already recorded stays in Timeline and can still be saved."),
                  ImGui::GetContentRegionAvail().x);
     // The compact panel is narrower than the two buttons together: there they take the sheet's width and stack,
     // so neither label is cut off at the border.
@@ -2507,7 +2534,7 @@ void media_dialogs(ViewEnv& env) {
                               [&panel = env.panel, &store = env.store](bool ok, const Json& reply, const std::string&) {
                                 panel.rename_busy = false;
                                 if (!ok) {
-                                  panel.rename_problem_text = "That name is taken, or the file is in use";
+                                  panel.rename_problem_text = i18n::tr("That name is taken, or the file is in use");
                                   return;
                                 }
                                 // The same file under a new name: every place holding its path follows it, so an open preview
@@ -2543,7 +2570,7 @@ void media_dialogs(ViewEnv& env) {
   }
 
   if (begin_dialog("##delete", "Delete", panel.remove_open)) {
-    text_wrapped(fonts().body, pal().muted, file_name(panel.removing.file) + " moves to the Recycle Bin.",
+    text_wrapped(fonts().body, pal().muted, i18n::trf("{0} moves to the Recycle Bin.", {file_name(panel.removing.file)}),
                  ImGui::GetContentRegionAvail().x);
     align_right(px(170));
     if (dialog_button("Keep it##delete", Variant::ghost) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
@@ -2614,12 +2641,12 @@ void update_restart_dialog(ViewEnv& env) {
   }
   if (!begin_dialog("##update_restart", "Update ready", panel.update_restart_open, 400)) return;
   const float width = ImGui::GetContentRegionAvail().x;
-  text_wrapped(fonts().body, pal().muted, "BuffrX " + version + " is ready to install.", width);
+  text_wrapped(fonts().body, pal().muted, i18n::trf("BuffrX {0} is ready to install.", {version}), width);
   ImGui::Dummy(ImVec2(0, px(8)));
   const bool recording = env.store.status["recording"].as_bool();
   if (recording) {
     text_wrapped(fonts().body, pal().accent,
-                 "Stop the recording first: the update would close BuffrX in the middle of the file.", width);
+                 i18n::tr("Stop the recording first: the update would close BuffrX in the middle of the file."), width);
     ImGui::Dummy(ImVec2(0, px(6)));
   }
   align_right(px(150) + px(8) + px(96));
@@ -2669,7 +2696,7 @@ void whats_new(ViewEnv& env) {
   const std::string version = panel.pending_version;
   const std::vector<NoteRow> rows = note_rows(panel.notes_available ? panel.pending_notes : std::string(), 200);
   const float height = std::clamp(panel.notes_available ? notes_height(rows, px(380)) + 140.0f : 230.0f, 230.0f, 460.0f);
-  const std::string title = version.empty() ? std::string("What's new") : "What's new in " + version;
+  const std::string title = version.empty() ? std::string(i18n::tr("What's new")) : i18n::trf("What's new in {0}", {version});
   if (!begin_dialog("##whats_new", title, panel.notes_open, 460, height, 46)) return;
   if (!panel.notes_open) {  // the sheet is on its exit fade; its owner has stopped drawing it
     close_sheet();
@@ -2680,14 +2707,14 @@ void whats_new(ViewEnv& env) {
   const ImU32 muted = pal().muted, ink = pal().ink, accent = pal().accent;
   const float width = ImGui::GetContentRegionAvail().x;
   if (panel.notes_loading) {
-    text(fonts().body, muted, "Loading release notes\xE2\x80\xA6");
+    text(fonts().body, muted, i18n::tr("Loading release notes…"));
   } else if (!panel.notes_available) {
     text_wrapped(fonts().body, muted,
-                 "This build's release notes are not on this PC yet. Load them from GitHub, or read them on the "
-                 "release page.",
+                 i18n::tr("This build's release notes are not on this PC yet. Load them from GitHub, or read them on the "
+                          "release page."),
                  width);
   } else if (rows.empty()) {
-    text_wrapped(fonts().body, muted, "This release has no notes.", width);
+    text_wrapped(fonts().body, muted, i18n::tr("This release has no notes."), width);
   }
   for (size_t i = 0; i < rows.size(); ++i) {
     const NoteRow& row = rows[i];
