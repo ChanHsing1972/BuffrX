@@ -1924,8 +1924,12 @@ void receive_sheet(ViewEnv& env) {
     // The route is worth saying when it is the slow one: a relay carries a fraction of a direct path.
     const std::string via = shown["via"].as_string();
     std::string line = i18n::trf("{0} of {1}", {format_bytes(bytes), format_bytes(size)});
-    if (via == "relay") line += " " + i18n::tr("· through a relay, slower");
-    line += " " + i18n::tr("· it plays as soon as it arrives");
+    if (via == "relay") {
+      line += " ";
+      line += i18n::tr("· through a relay, slower");
+    }
+    line += " ";
+    line += i18n::tr("· it plays as soon as it arrives");
     text(fonts().small, pal().faint, line);
     align_right(px(90));
     if (dialog_button("Cancel##receive", Variant::ghost, nullptr, false, 90)) command("link.cancel", false, false);
