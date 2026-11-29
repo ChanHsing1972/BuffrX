@@ -43,8 +43,8 @@ std::string quote(const std::string& value) { return "\"" + value + "\""; }
 
 // A box the whole launcher shares: the message is UTF-8 and the box is Unicode, so it reads the same on a
 // Chinese Windows as on an English one, with no dependence on the system's ANSI code page.
-void notice(const std::string& text, const std::string& title, UINT flags) {
-  MessageBoxW(nullptr, wide_path(text).c_str(), wide_path(title).c_str(), flags);
+int notice(const std::string& text, const std::string& title, UINT flags) {
+  return MessageBoxW(nullptr, wide_path(text).c_str(), wide_path(title).c_str(), flags);
 }
 
 std::string narrow(const wchar_t* value) {
