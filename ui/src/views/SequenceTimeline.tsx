@@ -7,6 +7,7 @@ import { Icon } from '../components/icons'
 import { mediaUrl } from '../lib/bridge'
 import { simpleTitle } from '../lib/clip_label'
 import { duration } from '../lib/format'
+import { t, tf } from '../lib/i18n'
 import { columnsIn, columnsOf, peakRange, sharedScale } from '../lib/peaks'
 import { heardPeaks, trackName, type AudioTrack } from '../lib/audio'
 import { clipOutputLength, clipStart, reorder, sequenceLength, type SequenceClip } from '../lib/sequence'
@@ -242,21 +243,21 @@ export function ClipTimeline({ duration: total, time, parts: partsProp, active, 
       >
         {/* The ruler: the scale, and the kept stretch as a handle that slides the whole cut. */}
         <div className="flex h-[28px] cursor-default items-center border-r border-line px-2" onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
-          <span className="label leading-none" title="The clip's own time, before its cuts and speed">clip time</span>
+          <span className="label leading-none" title={t("The clip's own time, before its cuts and speed")}>{t('clip time')}</span>
         </div>
         <div ref={axis} className="relative h-[28px] overflow-hidden">
           {parts.length > 0 && (
             <div
               role="slider"
               tabIndex={0}
-              aria-label="Kept range, all parts together"
+              aria-label={t('Kept range, all parts together')}
               aria-valuemin={0}
               aria-valuemax={total}
               aria-valuenow={keptFrom}
-              aria-valuetext={`${keptFrom.toFixed(2)} s`}
+              aria-valuetext={tf('{0} s', { 0: keptFrom.toFixed(2) })}
               className={clsx('absolute inset-y-0 cursor-grab bg-raised', dragging === 'bar' && 'bg-line')}
               style={{ left: pct(keptFrom), width: `calc(${pct(keptTo)} - ${pct(keptFrom)})` }}
-              title="Drag to slide the whole cut"
+              title={t('Drag to slide the whole cut')}
               onKeyDown={(event) => nudge(event, keptFrom, (t) => onBar(t, true))}
               onPointerDown={(event) => {
                 begin(event, { mode: 'bar', moved: false, base: keptFrom, pointer: at(event.clientX) })
@@ -282,12 +283,12 @@ export function ClipTimeline({ duration: total, time, parts: partsProp, active, 
               onPointerDown={(event) => event.stopPropagation()}
               onWheel={(event) => event.stopPropagation()}
             >
-              <span className="label leading-none" title="One lane for each track you hear">audio · {tracks.length} sources</span>
+              <span className="label leading-none" title={t('One lane for each track you hear')}>{tf('audio · {0} sources', { 0: tracks.length })}</span>
               <button
                 type="button"
                 aria-expanded={true}
-                aria-label="Collapse audio into one combined waveform"
-                title={`Hide audio sources (${tracks.length})`}
+                aria-label={t('Collapse audio into one combined waveform')}
+                title={tf('Hide audio sources ({0})', { 0: tracks.length })}
                 className="btn btn-ghost !h-6 !w-6 shrink-0 !px-0"
                 onClick={() => onExpanded(false)}
               >
@@ -318,16 +319,16 @@ export function ClipTimeline({ duration: total, time, parts: partsProp, active, 
                       type="button"
                       onClick={() => onFocusTrack?.(index)}
                       className="flex min-w-0 flex-1 items-center text-left"
-                      aria-label={`${name}. Show it in the mixer`}
-                      title={`${name} · show in the mixer`}
+                      aria-label={tf('{0}. Show it in the mixer', { 0: name })}
+                      title={tf('{0} · show in the mixer', { 0: name })}
                     >
                       <span className={clsx('label truncate leading-none', isMuted && 'text-warn', isSolo && 'text-accent')} title={name}>
                         {name}
                       </span>
                     </button>
-                    {isMuted && <span className="shrink-0 text-warn" title="Muted in the preview and the saved file"><Icon name="speakerOff" size={13} /></span>}
+                    {isMuted && <span className="shrink-0 text-warn" title={t('Muted in the preview and the saved file')}><Icon name="speakerOff" size={13} /></span>}
                     {isSolo && (
-                      <span className="shrink-0 text-accent" title="Heard alone in the preview only">
+                      <span className="shrink-0 text-accent" title={t('Heard alone in the preview only')}>
                         <Icon name="eye" size={13} />
                       </span>
                     )}
@@ -356,7 +357,7 @@ export function ClipTimeline({ duration: total, time, parts: partsProp, active, 
           const single = tracks.length === 1
           const index = trackIndexes[0] ?? 0
           // Every heard track under one waveform is the output a person hears, never a guessed mix.
-          const name = single ? trackName(tracks[0], index) : 'Combined'
+          const name = single ? trackName(tracks[0], index) : t('Combined')
           const isMuted = single && !!muted[index]
           const isSolo = single && !!solo[index]
           return (
@@ -375,8 +376,8 @@ export function ClipTimeline({ duration: total, time, parts: partsProp, active, 
                     type="button"
                     onClick={() => onFocusTrack?.(index)}
                     className="flex min-w-0 flex-1 items-center text-left"
-                    aria-label={`${name}. Show it in the mixer`}
-                    title={`${name} · show in the mixer`}
+                    aria-label={tf('{0}. Show it in the mixer', { 0: name })}
+                    title={tf('{0} · show in the mixer', { 0: name })}
                   >
                     <span className={clsx('label truncate leading-none', isMuted && 'text-warn', isSolo && 'text-accent')} title={name}>
                       {name}
@@ -385,14 +386,14 @@ export function ClipTimeline({ duration: total, time, parts: partsProp, active, 
                 ) : (
                   <span
                     className="label min-w-0 flex-1 truncate leading-none"
-                    title={single ? `${name} · ${lockReason}` : 'Every track you hear, drawn as one waveform. Expand for each track.'}
+                    title={single ? tf('{0} · {1}', { 0: name, 1: lockReason }) : t('Every track you hear, drawn as one waveform. Expand for each track.')}
                   >
                     {name}
                   </span>
                 )}
-                {isMuted && <span className="shrink-0 text-warn" title="Muted in the preview and the saved file"><Icon name="speakerOff" size={13} /></span>}
+                {isMuted && <span className="shrink-0 text-warn" title={t('Muted in the preview and the saved file')}><Icon name="speakerOff" size={13} /></span>}
                 {isSolo && (
-                  <span className="shrink-0 text-accent" title="Heard alone in the preview only">
+                  <span className="shrink-0 text-accent" title={t('Heard alone in the preview only')}>
                     <Icon name="eye" size={13} />
                   </span>
                 )}
@@ -400,8 +401,8 @@ export function ClipTimeline({ duration: total, time, parts: partsProp, active, 
                   <button
                     type="button"
                     aria-expanded={false}
-                    aria-label="Expand audio into one lane per track"
-                    title={`Show audio sources (${tracks.length})`}
+                    aria-label={t('Expand audio into one lane per track')}
+                    title={tf('Show audio sources ({0})', { 0: tracks.length })}
                     className="btn btn-ghost !h-6 !w-6 shrink-0 !px-0"
                     onClick={() => onExpanded(true)}
                   >
@@ -431,7 +432,7 @@ export function ClipTimeline({ duration: total, time, parts: partsProp, active, 
 
         {/* The cut: what is kept as blocks, what is dropped left as a flat tint in its place. */}
         <div className="flex h-[40px] cursor-default items-center border-r border-t border-line px-2" onPointerDown={(event) => event.stopPropagation()}>
-          <span className="label leading-none" title="Drag the ends to trim, split to cut a part out">trim</span>
+          <span className="label leading-none" title={t('Drag the ends to trim, split to cut a part out')}>{t('trim')}</span>
         </div>
         <div className="relative h-[40px] overflow-hidden border-t border-line">
           {cutAway(parts, total).map(([from, to], index) => (
@@ -469,11 +470,11 @@ export function ClipTimeline({ duration: total, time, parts: partsProp, active, 
                 key={`${edge}-${index}`}
                 role="slider"
                 tabIndex={0}
-                aria-label={`${edge === 'in' ? 'Start' : 'End'} of part ${index + 1}`}
+                aria-label={tf('{0} of part {1}', { 0: t(edge === 'in' ? 'Start' : 'End'), 1: index + 1 })}
                 aria-valuemin={0}
                 aria-valuemax={total}
                 aria-valuenow={edge === 'in' ? from : to}
-                aria-valuetext={`${(edge === 'in' ? from : to).toFixed(2)} s`}
+                aria-valuetext={tf('{0} s', { 0: (edge === 'in' ? from : to).toFixed(2) })}
                 className={clsx(
                   'absolute inset-y-0 w-[12px] cursor-ew-resize',
                   dragging === `edge-${index}-${edge}` ? 'bg-ink' : index === active ? 'bg-accent' : 'bg-line-strong hover:bg-accent',
@@ -638,7 +639,7 @@ export function SequenceLanes({ clips, active, time, onSelect, onMenu, onSeek, o
     <div className="relative select-none border border-line bg-canvas">
       <div className="grid" style={{ gridTemplateColumns: `${GUTTER}px 1fr` }}>
         <div className="flex h-[28px] items-center border-r border-line px-2">
-          <span className="label leading-none">time</span>
+          <span className="label leading-none">{t('time')}</span>
         </div>
         <div
           className="relative h-[28px] cursor-pointer overflow-hidden"
@@ -651,7 +652,7 @@ export function SequenceLanes({ clips, active, time, onSelect, onMenu, onSeek, o
           <RulerMarks start={0} span={total} width={width} />
         </div>
         <div className="flex h-[64px] items-center border-r border-t border-line px-2">
-          <span className="label leading-none" title="The clips of the sequence, in play order">clips</span>
+          <span className="label leading-none" title={t('The clips of the sequence, in play order')}>{t('clips')}</span>
         </div>
         <div ref={row} className={clsx('relative h-[64px] overflow-hidden border-t border-line', carrying !== null && 'cursor-grabbing')}>
           {ghosts.map((ghost) => (
@@ -673,9 +674,9 @@ export function SequenceLanes({ clips, active, time, onSelect, onMenu, onSeek, o
             return (
               <button
                 type="button"
-                aria-label={`Sequence clip ${index + 1}: ${clip.name}`}
+                aria-label={tf('Sequence clip {0}: {1}', { 0: index + 1, 1: clip.name })}
                 key={clip.id}
-                title={`${clip.name} · ${duration(length)} · Alt+Left/Right moves it`}
+                title={tf('{0} · {1} · Alt+Left/Right moves it', { 0: clip.name, 1: duration(length) })}
                 onKeyDown={(event) => {
                   if (!event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
                   event.preventDefault()
@@ -728,7 +729,7 @@ export function SequenceLanes({ clips, active, time, onSelect, onMenu, onSeek, o
                     <span className="num mt-0.5 block truncate text-[12px] leading-tight text-muted">
                       {duration(length)}
                       {clip.speed !== 1 && ` · ${clip.speed}x`}
-                      {clip.parts.length > 1 && ' · cut'}
+                      {clip.parts.length > 1 && t(' · cut')}
                     </span>
                   </span>
                 )}
@@ -782,11 +783,11 @@ function Sound({ values, decoded = true, count, gain, scale, sound = 'ready', fr
   // Reading, failure and a silent track are three different things, and a flat row alone would read
   // as all three. The label is the one thing the picture cannot say. A lane the engine could not decode
   // says so on its own row: its zeros must never be drawn as a silent track.
-  const status = !decoded ? 'SOUND COULD NOT BE READ'
-    : sound === 'failed' ? 'SOUND COULD NOT BE READ'
-      : sound === 'loading' && values === undefined ? 'READING SOUND'
-        : values === undefined ? 'NO SOUND'
-          : silent ? 'SILENT' : quiet ? 'QUIET' : ''
+  const status = !decoded ? t('SOUND COULD NOT BE READ')
+    : sound === 'failed' ? t('SOUND COULD NOT BE READ')
+      : sound === 'loading' && values === undefined ? t('READING SOUND')
+        : values === undefined ? t('NO SOUND')
+          : silent ? t('SILENT') : quiet ? t('QUIET') : ''
   // The columns are built once per width, part and level-independent: a drag of the level only rewrites the
   // svg's transform below, so it stays smooth however many columns the lane holds.
   const layer = useMemo(

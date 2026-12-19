@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { mediaUrl, shell } from '../lib/bridge'
 import { audioLayout, elementGain, extraGain, extraTracks, monitorMode, whenPlayable, type AudioTrack } from '../lib/audio'
 import { cancelEngine, runEngine } from '../lib/media'
+import { t, tf } from '../lib/i18n'
 import { dragCrop, type Crop } from '../lib/sequence'
 
 /** One audio track of a file, as the engine reports it (src/engine/media_export.cpp). */
@@ -177,7 +178,7 @@ export function CropOverlay({ frame, crop, onCrop, ratio }: {
       <div
         role="group"
         tabIndex={0}
-        aria-label="Move crop"
+        aria-label={t('Move crop')}
         className="absolute cursor-move border-2 border-accent bx-pop-in"
         style={{
           left: pct(crop.x, frame.width),
@@ -196,7 +197,7 @@ export function CropOverlay({ frame, crop, onCrop, ratio }: {
             key={h}
             role="button"
             tabIndex={0}
-            aria-label={`Resize crop ${h}`}
+            aria-label={tf('Resize crop {0}', { 0: h })}
             onPointerDown={onDown(h)}
             onKeyDown={onKey(h)}
             className="absolute h-3 w-3 border-2 border-accent bg-canvas"
@@ -450,7 +451,7 @@ export function useTrackMix(video: React.RefObject<HTMLVideoElement | null>, pat
           ids.push(id)
           const answer = (await runEngine(['--media-audio', path, String(track), file], id)) as { ok: boolean; error?: string }
           if (gone) return
-          if (!answer.ok) throw new Error(answer.error ?? 'the track could not be read')
+          if (!answer.ok) throw new Error(answer.error ?? t('the track could not be read'))
           const audio = new Audio()
           audio.crossOrigin = 'anonymous'
           audio.preload = 'auto'

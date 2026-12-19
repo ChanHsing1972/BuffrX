@@ -35,6 +35,7 @@ import {
   type SequenceClip,
 } from '../lib/sequence'
 import { attempt, toast } from '../lib/store'
+import { t, tf } from '../lib/i18n'
 import { clampView, spanOfZoom, viewAtSpan, zoomOfSpan, zoomView, type TimelineView } from '../lib/timeline_view'
 import { editorAction, type EditorAction } from '../lib/editor_keys'
 import {
@@ -76,7 +77,7 @@ function DropNotice() {
     <div className="drop-zone bx-fade-in pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-accent bg-canvas/85 transition-colors">
       <span className="flex items-center gap-2 bg-accent px-3 py-1.5 text-[14px] font-extrabold text-on-accent">
         <Icon name="plus" size={16} />
-        Drop to add
+        {t('Drop to add')}
       </span>
     </div>
   )
@@ -585,7 +586,7 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
   // The panel draws the sheet; the editor leaves only after the engine accepted the file, so a refused share
   // does not take the person away from the edit. Save & share and the saved card's Share both end here.
   const shareFile = useCallback((file: string) => {
-    void attempt('The share sheet did not open',
+    void attempt(t('The share sheet did not open'),
                  () => shareThenLeave(() => engine.share(file), () => onShared?.()))
   }, [onShared])
 
@@ -598,16 +599,16 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
       setDone(result.output)
       setDoneSignature(saveSignature.current)
       setDoneShareable(shareIsCopy.current)
-      toast('success', 'Saved', `${fileName(result.output)}${result.encoder === 'copy' ? ' · lossless copy' : ''}`)
+      toast('success', t('Saved'), result.encoder === 'copy' ? tf('{0} · lossless copy', { 0: fileName(result.output) }) : fileName(result.output))
       // A save that goes straight to the Share sheet does not also open Explorer: the sheet is the destination.
-      if (!shareAfter.current) void attempt('Not shown', () => engine.reveal({ file: result.output, kind: 'clip' } as MediaItem))
+      if (!shareAfter.current) void attempt(t('Not shown'), () => engine.reveal({ file: result.output, kind: 'clip' } as MediaItem))
       void engine.notifyLibrary().catch(() => undefined)
       if (wasReplacing) {
         // The source has changed on disk. Reset its edit only if nothing arrived or changed while saving.
         const signature = saveSignature.current
         void loadDetails(result.output).then((details) => {
           if (!details.ok || signatureRef.current !== signature) {
-            toast('info', 'Original replaced', 'Reopen the video before making further edits.')
+            toast('info', t('Original replaced'), t('Reopen the video before making further edits.'))
             return
           }
           mediaWork.forget(result.output)
@@ -623,13 +624,13 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
           // against, so the old card would immediately claim the edit changed. Start clean.
           setDone(null)
           players.forEach((ref) => ref.current?.load())
-        }).catch(() => toast('info', 'Original replaced', 'Reopen the video before making further edits.'))
+        }).catch(() => toast('info', t('Original replaced'), t('Reopen the video before making further edits.')))
       }
       if (shareAfter.current && canShareSaved(shareSignature.current, signatureRef.current, shareIsCopy.current))
         shareFile(result.output)
-      else if (shareAfter.current) toast('info', 'Clip saved', 'Your edit changed while saving. Save it again to share the latest version.')
+      else if (shareAfter.current) toast('info', t('Clip saved'), t('Your edit changed while saving. Save it again to share the latest version.'))
     } else if (result.error !== 'cancelled') {
-      toast('error', 'The export failed', result.error)
+      toast('error', t('The export failed'), result.error)
     }
     shareAfter.current = false
   }, [setClips, onExportingChange, shareFile])
@@ -643,7 +644,7 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
     ? { width: Math.round((frame.width * outHeight) / frame.height / 2) * 2, height: outHeight }
     : null
   const soundProblem = joinSoundProblem(clips)
-  const soundWarning = soundProblem === 'tracks' ? TRACK_MISMATCH : soundProblem === 'kinds' ? SOUND_KIND_MISMATCH : null
+  const soundWarning = soundProblem === 'tracks' ? t(TRACK_MISMATCH) : soundProblem === 'kinds' ? t(SOUND_KIND_MISMATCH) : null
   const canReplace = clips.length === 1 && !clips[0].timelineSession
   // A source problem belongs to the Timeline clip it names, so it only blocks an export the sequence would
   // actually read it for: an ordinary sequence of library clips exports while a session is still preparing.
@@ -653,7 +654,7 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
     if (exportBusy || !exportable || (replace && !canReplace)) return
     const chosen = exportFileName(exportName)
     if (!replace && chosen.error) {
-      toast('error', 'The copy needs a name', chosen.error)
+      toast('error', t('The copy needs a name'), chosen.error)
       return
     }
     setTab('export')
@@ -671,13 +672,13 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
       players.forEach((ref) => ref.current?.pause())
     }
     setDone(null)
-    const target = replace ? clips[0].path : await attempt('The export did not start', () => uniquePath(`${clipsDir}\\Edits\\${chosen.name}`))
+    const target = replace ? clips[0].path : await attempt(t('The export did not start'), () => uniquePath(`${clipsDir}\\Edits\\${chosen.name}`))
     if (target === undefined) { setExportBusy(false); onExportingChange?.(false); replacingRef.current = false; setReplacing(false); return }
     const inputs = clips.map(clipExportInput)
     const job = clips.length === 1
       ? { ...inputs[0], output: target, replace_original: replace, fail_if_exists: !replace, quality, out_width: outSize?.width ?? 0, out_height: outSize?.height ?? 0 }
       : { output: target, inputs, fail_if_exists: true, quality, out_width: outSize?.width ?? 0, out_height: outSize?.height ?? 0, fit_pad: true }
-    const id = await attempt('The export did not start', () => shell<number>('media_export', { job }))
+    const id = await attempt(t('The export did not start'), () => shell<number>('media_export', { job }))
     if (id === undefined) { setExportBusy(false); onExportingChange?.(false); replacingRef.current = false; setReplacing(false); return }
     const ended = endedEarly.current.get(id)
     if (ended) {
@@ -754,23 +755,23 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
     if (!menu) return []
     if (menu.kind === 'part') {
       // The same rule as the Delete key: the part goes, and the clip with it when it is the only one.
-      return [{ id: 'delete', label: 'Delete', onAction: () => (canDelete ? deletePartAt(menu.index) : takeOut(clip.id)) }]
+      return [{ id: 'delete', label: t('Delete'), onAction: () => (canDelete ? deletePartAt(menu.index) : takeOut(clip.id)) }]
     }
     const target = clips[menu.index]
     if (!target) return []
     const whole = target.parts.length === 1 && target.parts[0][0] <= 0.001 && target.parts[0][1] >= target.duration - 0.001
     return [
-      { id: 'earlier', label: 'Move earlier', isDisabled: menu.index === 0, onAction: () => moveClip(menu.index, menu.index - 1) },
-      { id: 'later', label: 'Move later', isDisabled: menu.index === clips.length - 1, onAction: () => moveClip(menu.index, menu.index + 1) },
+      { id: 'earlier', label: t('Move earlier'), isDisabled: menu.index === 0, onAction: () => moveClip(menu.index, menu.index - 1) },
+      { id: 'later', label: t('Move later'), isDisabled: menu.index === clips.length - 1, onAction: () => moveClip(menu.index, menu.index + 1) },
       {
         id: 'reset',
-        label: 'Reset the trim',
+        label: t('Reset the trim'),
         isDisabled: whole,
         onAction: () => setClips((list) => list.map((entry, i) => (i === menu.index
           ? { ...entry, parts: [[0, entry.duration]], active: 0, history: [...entry.history.slice(-49), entry.parts], future: [] }
           : entry))),
       },
-      { id: 'remove', label: 'Remove clip', onAction: () => takeOut(target.id) },
+      { id: 'remove', label: t('Remove clip'), onAction: () => takeOut(target.id) },
     ]
   })()
   const frameStep = 1 / (clip.fps || 60)
@@ -947,7 +948,7 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
     <div ref={shellRef} className="editor-workspace editor-shell h-full min-h-0">
       {/* the picture, and the transport under it */}
       <div inert={replacing} data-drop className={clsx('pane area-stage flex min-h-0 flex-col', (focus === 'preview' || droppable) && 'is-focused')} style={{ viewTransitionName: 'clip-pane', ...(fullscreen /* inset leaves room for the pane title, which sits half above the pane */ ? { position: 'fixed', inset: 14, zIndex: 40 } : null) }} onPointerDown={() => setFocus('preview')}>
-        <h3 className="pane-title">preview</h3>
+        <h3 className="pane-title">{t('preview')}</h3>
         <div ref={stage} className="relative m-1 min-h-0 flex-1 overflow-hidden bg-canvas p-2">
           {empty ? (
             <EmptyStage hover={droppable} onBrowse={onBrowse} />
@@ -979,7 +980,7 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
               })}
               {failed && (
                 <div className="absolute inset-0 grid place-items-center border border-line bg-surface text-center text-[14px] text-muted">
-                  <div><Icon name="alert" size={22} className="mx-auto mb-2 text-warn" />Preview unavailable for this file. Trimming and exporting still work.</div>
+                  <div><Icon name="alert" size={22} className="mx-auto mb-2 text-warn" />{t('Preview unavailable for this file. Trimming and exporting still work.')}</div>
                 </div>
               )}
               {cropOn && <CropOverlay frame={{ width: clip.width, height: clip.height }} crop={clip.crop} onCrop={(crop) => look({ crop })} ratio={cropRatio} />}
@@ -1015,19 +1016,19 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
 
       {/* the clip's own edit, then the export */}
       <aside className="pane area-inspector flex flex-col">
-        <h3 className="pane-title">{empty ? 'clip' : `clip ${String(index + 1).padStart(2, '0')}`}</h3>
+        <h3 className="pane-title">{empty ? t('clip') : tf('clip {0}', { 0: String(index + 1).padStart(2, '0') })}</h3>
         <Tabs
-          label="Editor tools"
+          label={t('Editor tools')}
           value={tab}
           onChange={setTab}
           className="mt-1"
           tabs={[
-            { id: 'edit', label: 'Edit', icon: 'sliders', content: editPanel(<EditTab clip={clip} update={update} look={look} audioExpanded={audioExpanded} onAudioExpanded={setAudioExpanded} />) },
-            { id: 'color', label: 'Color', icon: 'palette', content: editPanel(<ColorTab clip={clip} look={look} />) },
-            { id: 'speed', label: 'Speed', icon: 'gauge', content: editPanel(<SpeedTab clip={clip} update={update} />) },
+            { id: 'edit', label: t('Edit'), icon: 'sliders', content: editPanel(<EditTab clip={clip} update={update} look={look} audioExpanded={audioExpanded} onAudioExpanded={setAudioExpanded} />) },
+            { id: 'color', label: t('Color'), icon: 'palette', content: editPanel(<ColorTab clip={clip} look={look} />) },
+            { id: 'speed', label: t('Speed'), icon: 'gauge', content: editPanel(<SpeedTab clip={clip} update={update} />) },
             {
               id: 'export',
-              label: 'Export',
+              label: t('Export'),
               icon: 'share',
               content: empty ? <NothingToEdit /> : (
                 <ExportTab
@@ -1062,8 +1063,8 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
                   doneShareable={doneShareable}
                   shareable={canShareSaved(doneSignature, exportSignature, doneShareable)}
                   onShare={() => done && shareFile(done)}
-                  onShow={() => done && void attempt('Not shown', () => engine.reveal({ file: done, kind: 'clip' } as MediaItem))}
-                  onCopy={() => done && void attempt('Not copied', () => engine.copy([done])).then((result) => result !== undefined && toast('success', 'Copied'))}
+                  onShow={() => done && void attempt(t('Not shown'), () => engine.reveal({ file: done, kind: 'clip' } as MediaItem))}
+                  onCopy={() => done && void attempt(t('Not copied'), () => engine.copy([done])).then((result) => result !== undefined && toast('success', t('Copied')))}
                 />
               ),
             },
@@ -1073,44 +1074,44 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
 
       {/* the timeline: the toolbar, the sequence's own lane, and the active clip's cut under it */}
       <div inert={replacing} data-drop className={clsx('pane area-timeline flex flex-col', focus === 'trim' && 'is-focused')} onPointerDown={() => setFocus('trim')}>
-        <h3 className="pane-title">sequence</h3>
-        <span className="pane-title num !left-auto right-[10px]">{duration(total)} total</span>
+        <h3 className="pane-title">{t('sequence')}</h3>
+        <span className="pane-title num !left-auto right-[10px]">{tf('{0} total', { 0: duration(total) })}</span>
         {!empty && (
           <div className="mt-1 grid h-[52px] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-line px-3">
             <div className="flex items-center">
-              <IconButton size={19} className="!h-9 !w-9" icon="undo" label="Undo (Ctrl+Z)" isDisabled={clip.history.length === 0} onPress={undo} />
-              <IconButton size={19} icon="undo" label="Redo (Ctrl+Y)" className="!h-9 !w-9 -scale-x-100" isDisabled={clip.future.length === 0} onPress={redo} />
+              <IconButton size={19} className="!h-9 !w-9" icon="undo" label={t('Undo (Ctrl+Z)')} isDisabled={clip.history.length === 0} onPress={undo} />
+              <IconButton size={19} icon="undo" label={t('Redo (Ctrl+Y)')} className="!h-9 !w-9 -scale-x-100" isDisabled={clip.future.length === 0} onPress={redo} />
               <span className="mx-2 h-6 w-px bg-line" aria-hidden="true" />
-              <IconButton size={19} className="!h-9 !w-9" icon="scissors" label="Cut at the playhead (S or C)" isDisabled={!canSplit} onPress={splitHere} />
-              <IconButton size={19} className="!h-9 !w-9" icon="trash" label="Remove this clip (Shift+Delete)" onPress={() => takeOut(clip.id)} />
+              <IconButton size={19} className="!h-9 !w-9" icon="scissors" label={t('Cut at the playhead (S or C)')} isDisabled={!canSplit} onPress={splitHere} />
+              <IconButton size={19} className="!h-9 !w-9" icon="trash" label={t('Remove this clip (Shift+Delete)')} onPress={() => takeOut(clip.id)} />
             </div>
             <span className="num min-w-[124px] border border-line bg-canvas px-3 py-1.5 text-center text-[17px] font-bold text-ink">{timecode(at)}</span>
             <div className="flex items-center justify-end gap-1">
-              <IconButton size={19} className="!h-9 !w-9" icon="zoomOut" label="Zoom out (-)" isDisabled={zoom <= 0} onPress={() => stepZoom(-1)} />
-              <Slider label="Timeline zoom" value={Math.round(zoom * 100)} min={0} max={100} step={1} onChange={(value) => setZoom(value / 100)} onCommit={(value) => setZoom(value / 100)} className="w-[180px]" />
-              <IconButton size={19} className="!h-9 !w-9" icon="zoomIn" label="Zoom in (+)" isDisabled={zoom >= 1} onPress={() => stepZoom(1)} />
+              <IconButton size={19} className="!h-9 !w-9" icon="zoomOut" label={t('Zoom out (-)')} isDisabled={zoom <= 0} onPress={() => stepZoom(-1)} />
+              <Slider label={t('Timeline zoom')} value={Math.round(zoom * 100)} min={0} max={100} step={1} onChange={(value) => setZoom(value / 100)} onCommit={(value) => setZoom(value / 100)} className="w-[180px]" />
+              <IconButton size={19} className="!h-9 !w-9" icon="zoomIn" label={t('Zoom in (+)')} isDisabled={zoom >= 1} onPress={() => stepZoom(1)} />
               <span className="mx-2 h-6 w-px bg-line" aria-hidden="true" />
-              <IconButton size={19} className="!h-9 !w-9" icon="keyboard" label="Keyboard shortcuts (?)" onPress={() => setHelp(true)} />
+              <IconButton size={19} className="!h-9 !w-9" icon="keyboard" label={t('Keyboard shortcuts (?)')} onPress={() => setHelp(true)} />
             </div>
           </div>
         )}
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3" style={{ maxHeight: '46vh' }}>
           {empty ? (
-            <div className="grid h-[88px] place-items-center border border-line bg-canvas px-4 text-center text-[14px] text-faint">Added clips appear here.</div>
+            <div className="grid h-[88px] place-items-center border border-line bg-canvas px-4 text-center text-[14px] text-faint">{t('Added clips appear here.')}</div>
           ) : (
             <>
               <SequenceLanes clips={clips} active={index} time={at} onSelect={(i) => sequenceFrom(clipStart(clips, i))} onMenu={(i, x, y) => setMenu({ kind: 'clip', index: i, x, y })} onSeek={sequenceFrom} onReorder={moveClip} />
               {clip.timelineSession && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13px] text-muted">Trim Timeline at playhead</span>
-                  <Button variant="ghost" isDisabled={!!sourceProblem} onPress={() => trimTimeline('from')}>Keep from here</Button>
-                  <Button variant="ghost" isDisabled={!!sourceProblem} onPress={() => trimTimeline('to')}>Keep to here</Button>
+                  <span className="text-[13px] text-muted">{t('Trim Timeline at playhead')}</span>
+                  <Button variant="ghost" isDisabled={!!sourceProblem} onPress={() => trimTimeline('from')}>{t('Keep from here')}</Button>
+                  <Button variant="ghost" isDisabled={!!sourceProblem} onPress={() => trimTimeline('to')}>{t('Keep to here')}</Button>
                   {rangeUndo?.after === clips && <Button variant="ghost" onPress={() => {
                     setSelectedClip(null)
                     setClips(rangeUndo.before)
                     place(rangeUndo.at)
                     setRangeUndo(null)
-                  }}>Undo Timeline trim</Button>}
+                  }}>{t('Undo Timeline trim')}</Button>}
                 </div>
               )}
               <ClipTimeline
@@ -1150,17 +1151,17 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
                 const reason = monitor === 'mix' ? mixLockReason(layout)
                   : mix.state === 'loading'
                     ? (monitor === 'isolated'
-                      ? "Preparing this clip's own tracks. The original mix plays until they are ready, so your edits are not audible yet."
-                      : "Preparing this clip's tracks. The further tracks join when they are ready.")
+                      ? t("Preparing this clip's own tracks. The original mix plays until they are ready, so your edits are not audible yet.")
+                      : t("Preparing this clip's tracks. The further tracks join when they are ready."))
                     : mix.state === 'failed'
                       ? (monitor === 'isolated'
-                        ? "Your audio edits are not audible in the preview: the original mix is playing. The saved file still uses every track and your edits."
-                        : "Some of this file's tracks could not be opened, so the preview is not playing every track. The saved file still uses every track and your edits.")
+                        ? t('Your audio edits are not audible in the preview: the original mix is playing. The saved file still uses every track and your edits.')
+                        : t("Some of this file's tracks could not be opened, so the preview is not playing every track. The saved file still uses every track and your edits."))
                       : ''
                 return reason ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <p className={clsx('text-[13px] leading-snug', mix.state === 'failed' ? 'text-warn' : 'text-muted')}>{reason}</p>
-                    {mix.state === 'failed' && <Button variant="ghost" onPress={mix.retry}>Try again</Button>}
+                    {mix.state === 'failed' && <Button variant="ghost" onPress={mix.retry}>{t('Try again')}</Button>}
                   </div>
                 ) : null
               })()}
@@ -1169,12 +1170,12 @@ export function SequenceEditor({ clips, setClips, hover, dragging, suspended, cl
         </div>
       </div>
 
-      <DialogBox isOpen={confirmReplace} onClose={() => setConfirmReplace(false)} title="Replace the original?"
-        actions={<><Button variant="ghost" onPress={() => setConfirmReplace(false)}>Cancel</Button>
-          <Button variant="danger" onPress={() => { setConfirmReplace(false); void runExport(false, true) }}>Replace</Button></>}>
-        This replaces the original video with your edit. The old file is sent to the Recycle Bin when possible. Replace works only inside BuffrX folders.
+      <DialogBox isOpen={confirmReplace} onClose={() => setConfirmReplace(false)} title={t('Replace the original?')}
+        actions={<><Button variant="ghost" onPress={() => setConfirmReplace(false)}>{t('Cancel')}</Button>
+          <Button variant="danger" onPress={() => { setConfirmReplace(false); void runExport(false, true) }}>{t('Replace')}</Button></>}>
+        {t('This replaces the original video with your edit. The old file is sent to the Recycle Bin when possible. Replace works only inside BuffrX folders.')}
       </DialogBox>
-      <ContextMenu at={menu ? { x: menu.x, y: menu.y } : null} label={menu?.kind === 'part' ? 'Trim part' : 'Clip'} items={menuItems} onClose={() => setMenu(null)} />
+      <ContextMenu at={menu ? { x: menu.x, y: menu.y } : null} label={menu?.kind === 'part' ? t('Trim part') : t('Clip')} items={menuItems} onClose={() => setMenu(null)} />
       <ShortcutsDialog isOpen={help} onClose={() => setHelp(false)} />
     </div>
   )

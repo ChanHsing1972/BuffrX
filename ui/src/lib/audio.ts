@@ -13,6 +13,8 @@
 // the preview then monitors the sources alone (never the mix as well, which would double every sound),
 // and the export rebuilds track 1 so an ordinary player hears the edit.
 
+import { t, tf } from './i18n'
+
 export type AudioRole = 'mix' | 'desktop' | 'microphone' | 'application' | 'combined' | 'empty' | 'track' | ''
 
 /** One audio track of a source, as the engine reports it and the editor holds it. */
@@ -165,20 +167,21 @@ export function extraTracks(mode: MonitorMode, tracks: number): number[] {
  *  The mix is the output a person hears, so it is called Combined rather than after the writer's own
  *  "Mix" label; a file with no sidecar keeps its fallback Track names. */
 export function trackName(track: AudioTrack | undefined, index: number): string {
-  if (!track) return `Track ${index + 1}`
-  if (track.role === 'mix') return 'Combined'
+  if (!track) return tf('Track {0}', { 0: index + 1 })
+  if (track.role === 'mix') return t('Combined')
   const title = (track.title ?? '').replace(/^BuffrX\s+/i, '').trim()
   // A combined track whose only title is the writer's ordinal placeholder is the combined output, not
-  // a source called "Track 3"; a real title on it still wins.
-  if (track.role === 'combined' && (!title || /^Track \d+$/i.test(title))) return 'Combined'
+  // a source called "Track 3"; a real title on it still wins. The placeholder is the sidecar's own
+  // English text, so this test never looks at the translated name.
+  if (track.role === 'combined' && (!title || /^Track \d+$/i.test(title))) return t('Combined')
   if (title) return title
   switch (track.role) {
-    case 'desktop': return 'Desktop'
-    case 'microphone': return 'Microphone'
-    case 'application': return 'Application'
-    case 'combined': return 'Combined'
-    case 'empty': return 'Empty'
-    default: return `Track ${index + 1}`
+    case 'desktop': return t('Desktop')
+    case 'microphone': return t('Microphone')
+    case 'application': return t('Application')
+    case 'combined': return t('Combined')
+    case 'empty': return t('Empty')
+    default: return tf('Track {0}', { 0: index + 1 })
   }
 }
 
@@ -197,7 +200,7 @@ export function trackIsLocked(layout: AudioLayout): boolean {
 /** Why an aggregate mix cannot be levelled, shown where the lock is, or '' when it is not locked. */
 export function mixLockReason(layout: AudioLayout): string {
   return trackIsLocked(layout)
-    ? "Levels are locked for this file: its mix holds sound no single track carries. Record it with separate tracks to mix it here. Playing and saving still work."
+    ? t('Levels are locked for this file: its mix holds sound no single track carries. Record it with separate tracks to mix it here. Playing and saving still work.')
     : ''
 }
 
@@ -315,9 +318,9 @@ export function whenPlayable(source: PlayableSource, timeoutMs = 12000, signal?:
       else resolve()
     }
     const ready = () => finish()
-    const failed = () => finish(source.error?.message || 'the track could not be played')
-    const cancelled = () => finish('the readiness wait was cancelled')
-    const timer = setTimeout(() => finish('the track did not become playable in time'), timeoutMs)
+    const failed = () => finish(source.error?.message || t('the track could not be played'))
+    const cancelled = () => finish(t('the readiness wait was cancelled'))
+    const timer = setTimeout(() => finish(t('the track did not become playable in time')), timeoutMs)
     source.addEventListener('canplay', ready)
     source.addEventListener('error', failed)
     signal?.addEventListener('abort', cancelled)

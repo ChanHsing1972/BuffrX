@@ -9,6 +9,7 @@ import { engine } from '../lib/api'
 import { onEngine, onShell, shell, transport } from '../lib/bridge'
 import { timelineEditorChunks, timelineFolderSession } from '../lib/editor_timeline'
 import { fileName } from '../lib/format'
+import { t, tf } from '../lib/i18n'
 import { editedCount, inheritLook, newClip, type SequenceClip } from '../lib/sequence'
 import { refreshConfig, toast, useApp } from '../lib/store'
 import { dropSession, leaseSession, releaseLeases, renewLeases, setConnection, syncSession, type LeaseBook, type LeasePorts } from '../lib/timeline_leases'
@@ -71,7 +72,7 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
   const stopping = useRef(false)
 
   useEffect(() => {
-    const problem = 'Timeline footage could not be protected. Reconnect to BuffrX before saving.'
+    const problem = t('Timeline footage could not be protected. Reconnect to BuffrX before saving.')
     // A renewal reply from before a session was removed writes nothing: renewLeases checks the lease is still
     // the one it was sent for. So a removed or re-opened session cannot leave a stale warning behind.
     // Each session publishes as it settles, so one slow request cannot hide another's failure; nothing is
@@ -111,7 +112,7 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
     for (const path of videos) {
       try {
         const details = await loadDetails(path)
-        if (!details.ok) throw new Error(details.error ?? 'This file could not be read')
+        if (!details.ok) throw new Error(details.error ?? t('This file could not be read'))
         setClips((list) => [...list, inheritLook(newClip({
           path,
           name: fileName(path),
@@ -125,7 +126,7 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
         }), list[0])])
       } catch (error) {
         known.current.delete(path.toLowerCase())
-        toast('error', 'Not opened', `${fileName(path)}: ${error instanceof Error ? error.message : String(error)}`)
+        toast('error', t('Not opened'), `${fileName(path)}: ${error instanceof Error ? error.message : String(error)}`)
       } finally {
         setLoading((list) => list.filter((entry) => entry !== path))
       }
@@ -136,7 +137,7 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
     if (sessionLoading.current.has(id) || stopping.current) return
     sessionLoading.current.add(id)
     leaseSession(leases.current, id)
-    setTimelineLoading('Preparing Timeline footage…')
+    setTimelineLoading(t('Preparing Timeline footage…'))
     // The window can close while any of these are on their way; its release is already queued behind the pin by
     // then, so the load stops instead of pinning again, merging footage or reading files nobody will see.
     const stopped = () => stopping.current || leases.current.closed
@@ -145,7 +146,7 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
       if (stopped()) return
       const source = await engine.editorTimelineSource(id)
       if (stopped()) return
-      if (source.session !== id) throw new Error('The requested Timeline session is no longer available.')
+      if (source.session !== id) throw new Error(t('The requested Timeline session is no longer available.'))
       const plan = timelineEditorChunks(source.chunks)
       const path = sessionSources.current.get(id) ?? await shell<string>('timeline_merge', { files: plan.chunks.map((chunk) => chunk.file) })
       if (stopped()) return
@@ -155,7 +156,7 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
       if (!known.current.has(key)) {
         const details = await loadDetails(path)
         if (stopped()) return
-        if (!details.ok || details.duration <= 0) throw new Error(details.error ?? 'The Timeline footage could not be read')
+        if (!details.ok || details.duration <= 0) throw new Error(details.error ?? t('The Timeline footage could not be read'))
         entry = { ...newClip({ path, name: id, duration: details.duration, width: details.width,
           height: details.height, fps: details.fps, bytes: details.bytes, modified: details.modified, audio: details.audio }), timelineSession: id }
         known.current.add(key)
@@ -164,12 +165,12 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
       leases.current.files.set(id, plan.chunks.map((chunk) => chunk.file.toLowerCase()))
       if (entry) setClips((list) => [...list, inheritLook(entry!, list[0])])
       setFocusClip((old) => ({ id: key, serial: (old?.serial ?? 0) + 1 }))
-      if (plan.hasGap || plan.changed) toast('info', 'Timeline footage opened',
-        plan.hasGap ? 'The session has gaps. Recorded parts are placed next to each other.' : 'Capture settings changed during this session. Its parts are kept in order.')
+      if (plan.hasGap || plan.changed) toast('info', t('Timeline footage opened'),
+        plan.hasGap ? t('The session has gaps. Recorded parts are placed next to each other.') : t('Capture settings changed during this session. Its parts are kept in order.'))
     } catch (error) {
       // Closing already owes this session its release, so nothing is dropped or queued again here.
       if (stopped()) return
-      toast('error', 'Timeline footage did not open', error instanceof Error ? error.message : String(error))
+      toast('error', t('Timeline footage did not open'), error instanceof Error ? error.message : String(error))
       if (!loadedSessions.current.has(id)) {
         dropSession(leases.current, id)
         if (!leases.current.failures.size) setTimelineProblem('')
@@ -177,7 +178,7 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
       }
     } finally {
       sessionLoading.current.delete(id)
-      if (!stopping.current) setTimelineLoading(sessionLoading.current.size ? 'Preparing Timeline footage…' : '')
+      if (!stopping.current) setTimelineLoading(sessionLoading.current.size ? t('Preparing Timeline footage…') : '')
     }
   }, [ports])
 
@@ -212,19 +213,19 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
       if (!paths.length) return
     }
     const fresh = paths.filter((path) => VIDEO.test(path) || IMAGE.test(path))
-    if (fresh.length < paths.length) toast('info', 'Some files were skipped', 'The editor opens MP4, MKV, MOV, WebM, PNG and JPEG.')
+    if (fresh.length < paths.length) toast('info', t('Some files were skipped'), t('The editor opens MP4, MKV, MOV, WebM, PNG and JPEG.'))
     const images = fresh.filter((path) => IMAGE.test(path))
     const videos = fresh.filter((path) => VIDEO.test(path) && !known.current.has(path.toLowerCase()))
     if (!videos.length) {
       // Pictures only: the first opens in the screenshot editor, beside the sequence.
       if (!images.length) return
-      if (images.length > 1) toast('info', 'One picture at a time', 'The screenshot editor opens the first one.')
+      if (images.length > 1) toast('info', t('One picture at a time'), t('The screenshot editor opens the first one.'))
       const path = images[0]
       if (path.toLowerCase() !== shotRef.current?.toLowerCase()) leaving(() => { setShotDirty(false); setShot(path) })
       return
     }
     // A sequence is video; a picture dropped with videos is left out rather than half-opened.
-    if (images.length) toast('info', 'Pictures were skipped', 'A sequence is videos only. Open a picture on its own.')
+    if (images.length) toast('info', t('Pictures were skipped'), t('A sequence is videos only. Open a picture on its own.'))
     leaving(() => { setShot(null); setShotDirty(false); void loadVideos(videos) })
   }, [leaving, loadTimeline, loadVideos])
 
@@ -267,7 +268,7 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
       const paths = await shell<string[]>('pick_clips')
       if (paths?.length) await add(paths)
     } catch (error) {
-      toast('error', 'The file picker did not open', error instanceof Error ? error.message : String(error))
+      toast('error', t('The file picker did not open'), error instanceof Error ? error.message : String(error))
     }
   }
 
@@ -314,7 +315,7 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
 
   return (
     <div className={`flex h-full flex-col bg-canvas${window.__BUFFRX_EMBEDDED && embeddedReady ? ' editor-arrive' : ''}`}>
-      <Titlebar title="Editor" maximise={false} onClose={closeWindow} />
+      <Titlebar title={t('Editor')} maximise={false} onClose={closeWindow} />
       <div className="editor-body min-h-0 flex-1 px-2 pb-2 pt-2">
         <LibraryRail
           taken={new Set(clips.map((entry) => entry.id))}
@@ -354,10 +355,10 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
       <DialogBox
         isOpen={closing || pending !== null}
         onClose={() => { setClosing(false); setPending(null) }}
-        title={closing ? 'Close the editor?' : 'Leave this screenshot?'}
+        title={closing ? t('Close the editor?') : t('Leave this screenshot?')}
         actions={
           <>
-            <Button variant="ghost" onPress={() => { setClosing(false); setPending(null) }}>Keep editing</Button>
+            <Button variant="ghost" onPress={() => { setClosing(false); setPending(null) }}>{t('Keep editing')}</Button>
             <Button variant="danger" onPress={() => {
               const run = pending
               const wasClosing = closing
@@ -368,15 +369,15 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
                 setShotDirty(false)
                 run?.()
               }
-            }}>{exporting ? (edited || shotDirty ? 'Close anyway' : 'Stop export and close') : 'Discard changes'}</Button>
+            }}>{exporting ? (edited || shotDirty ? t('Close anyway') : t('Stop export and close')) : t('Discard changes')}</Button>
           </>
         }
       >
         {closing && !shotDirty && edited > 0 && (
-          <> {edited === 1 ? 'One clip has an edit in progress.' : `${edited} clips have edits in progress.`} Your original files stay as they are.</>
+          <> {edited === 1 ? t('One clip has an edit in progress.') : tf('{0} clips have edits in progress.', { 0: edited })} {t('Your original files stay as they are.')}</>
         )}
-        {shotDirty && <> This screenshot has changes that have not been saved. Your original files stay as they are.</>}
-        {exporting && <> An export is still running; closing stops it and removes its partial file.</>}
+        {shotDirty && <> {t('This screenshot has changes that have not been saved.')} {t('Your original files stay as they are.')}</>}
+        {exporting && <> {t('An export is still running; closing stops it and removes its partial file.')}</>}
       </DialogBox>
     </div>
   )

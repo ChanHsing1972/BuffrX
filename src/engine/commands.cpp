@@ -1,4 +1,4 @@
-﻿#include "commands.h"
+#include "commands.h"
 #include "protocol_commands.h"
 #include "update_feed.h"
 #include "update_math.h"
@@ -26,6 +26,7 @@
 
 #include "../shared/files.h"
 #include "../shared/log.h"
+#include "../shared/i18n.h"
 #include "audio_layout.h"
 #include "audio_routing.h"
 #include "audio_sessions.h"
@@ -1010,6 +1011,9 @@ Json Protocol::apply_patch(const Json& patch, std::string& error) {
     BX_LOG_WARN("the start-with-Windows entry could not be changed");
   }
   if (!persist(error)) BX_LOG_WARN("settings could not be written: %s", error.c_str());
+  // The language follows the patch that actually took effect: a refused patch rolled config_ back above,
+  // and the panel must keep reading the words it had. The font atlas follows the revision.
+  if (patch.has("language")) i18n::set(config_.language);
   // Every configuration change comes through here, whoever asked for it: the panel, a hotkey, a
   // profile switch, another client on the pipe. The interface is told, because a settings page that
   // shows the old values after a profile switch is how "changing the preset does nothing" happens.
@@ -2587,7 +2591,11 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
     return data;
   }
   if (command == "status.get") return status_json();
-  if (command == "config.get") return config_json();
+  if (command == "config.get") {
+    Json config = config_json();
+    config.set("effective_language", Json(i18n::code()));
+    return config;
+  }
   // {patch:{...}} as docs/protocol.md specifies; a bare object of fields is still accepted (older
   // clients and the acceptance harness send that).
   if (command == "config.set") return apply_patch(args["patch"].is_object() ? args["patch"] : args, error);

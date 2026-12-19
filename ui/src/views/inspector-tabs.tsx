@@ -7,9 +7,17 @@ import { Button, Segmented, Select, Slider, StepSlider } from '../components/ui'
 import { Icon } from '../components/icons'
 import { audioDefaults, audioIsEdited, audioLayout, audioRows, isUnknownMultitrack, mixLockReason, trackName, wheelLevel, type AudioRow } from '../lib/audio'
 import { duration, fileName } from '../lib/format'
+import { t, tf } from '../lib/i18n'
 import { clipOutputLength, FLAT, type Crop, type Grade, type SequenceClip } from '../lib/sequence'
 import { keptLength } from '../lib/segments'
 import { ASPECTS, QUALITY, SPEEDS } from './editor-parts'
+
+/** The colour grade's rows: the object's own keys, and the names they are shown under. */
+const GRADE_LABEL: Record<'brightness' | 'contrast' | 'saturation', string> = {
+  brightness: 'Brightness',
+  contrast: 'Contrast',
+  saturation: 'Saturation',
+}
 
 /** A change to the look every clip shares: the colour grade, or the crop (a shape for each clip to centre, or a frame placed on the active one). */
 export interface LookPatch {
@@ -21,7 +29,7 @@ export interface LookPatch {
 
 /** Shown in every tab while there is no clip to change. */
 export function NothingToEdit() {
-  return <p className="p-4 text-[13px] leading-relaxed text-faint">Add a clip to edit it.</p>
+  return <p className="p-4 text-[13px] leading-relaxed text-faint">{t('Add a clip to edit it.')}</p>
 }
 
 export function Section({ title, aside, children }: { title: string; aside?: React.ReactNode; children: React.ReactNode }) {
@@ -89,9 +97,9 @@ function Fader({ name, track, value, muted, onChange }: {
       data-audio-track={track}
       className={clsx('fader fader-h block h-4 w-full min-w-0', muted && 'opacity-45')}
       style={{ '--fill': `${value / 2}%` } as React.CSSProperties}
-      aria-label={`Volume of ${name}`}
-      aria-valuetext={value === 0 ? 'Mute' : `${value}%`}
-      title={`Volume of ${name}: drag, or scroll over it`}
+      aria-label={tf('Volume of {0}', { 0: name })}
+      aria-valuetext={value === 0 ? t('Mute') : `${value}%`}
+      title={tf('Volume of {0}: drag, or scroll over it', { 0: name })}
       min={0}
       max={200}
       step={5}
@@ -125,8 +133,8 @@ function ChannelRow({ name, track, value, muted, soloed, onChange, children, str
         >
           {name}
         </span>
-        <span className={clsx('num shrink-0 text-right text-[12px] leading-none', muted ? 'text-warn' : 'text-ink')} title="Scroll over the level to set it">
-          {muted ? 'MUTED' : `${value}%`}
+        <span className={clsx('num shrink-0 text-right text-[12px] leading-none', muted ? 'text-warn' : 'text-ink')} title={t('Scroll over the level to set it')}>
+          {muted ? t('MUTED') : `${value}%`}
         </span>
         <div className="flex shrink-0 items-center gap-0.5">{children}</div>
       </div>
@@ -176,18 +184,18 @@ export function EditTab({ clip, update, look, audioExpanded, onAudioExpanded }: 
   const cropping = clip.crop.width > 0 && (clip.crop.width < clip.width || clip.crop.height < clip.height)
   return (
     <div className="editor-sections">
-      <Section title="Crop · all clips" aside={<span className="num text-[13px] text-muted">{cropping ? `${clip.crop.width}×${clip.crop.height}` : `${clip.width}×${clip.height}`}</span>}>
+      <Section title={t('Crop · all clips')} aside={<span className="num text-[13px] text-muted">{cropping ? `${clip.crop.width}×${clip.crop.height}` : `${clip.width}×${clip.height}`}</span>}>
         <Segmented
-          label="Crop shape"
+          label={t('Crop shape')}
           size="sm"
           className="flex w-full [&>button]:flex-1 [&>button]:px-0"
           value={clip.aspect}
           onChange={(value) => look({ aspect: value, ratio: ASPECTS.find((a) => a.value === value)?.ratio ?? null })}
-          options={ASPECTS.map((a) => ({ value: a.value, label: a.label }))}
+          options={ASPECTS.map((a) => ({ value: a.value, label: a.value === 'off' ? t('Off') : a.value === 'free' ? t('Free') : a.label }))}
         />
-        {cropOn && <div className="mt-2 text-[13px] leading-relaxed text-muted">Drag the frame on the picture to place it.</div>}
+        {cropOn && <div className="mt-2 text-[13px] leading-relaxed text-muted">{t('Drag the frame on the picture to place it.')}</div>}
         {cropping && (
-          <svg viewBox={`0 0 ${clip.width} ${clip.height}`} preserveAspectRatio="xMidYMid meet" style={{ aspectRatio: `${clip.width} / ${clip.height}` }} className="mt-3 w-full border border-line bg-canvas text-line-strong" aria-label="The frame this clip keeps">
+          <svg viewBox={`0 0 ${clip.width} ${clip.height}`} preserveAspectRatio="xMidYMid meet" style={{ aspectRatio: `${clip.width} / ${clip.height}` }} className="mt-3 w-full border border-line bg-canvas text-line-strong" aria-label={t('The frame this clip keeps')}>
             <rect x="1" y="1" width={Math.max(1, clip.width - 2)} height={Math.max(1, clip.height - 2)} className="fill-raised" stroke="currentColor" strokeWidth={1} vectorEffect="non-scaling-stroke" />
             <rect x={clip.crop.x} y={clip.crop.y} width={clip.crop.width} height={clip.crop.height} className="text-accent" fill="none" stroke="currentColor" strokeWidth={2} vectorEffect="non-scaling-stroke" />
           </svg>
@@ -225,8 +233,8 @@ export function EditTab({ clip, update, look, audioExpanded, onAudioExpanded }: 
                 icon={muted ? 'speakerOff' : 'speaker'}
                 pressed={muted}
                 tone="warn"
-                label={`Mute ${name}`}
-                title={`${muted ? 'Unmute' : 'Mute'} ${name}: applies to the preview and saved file`}
+                label={tf('Mute {0}', { 0: name })}
+                title={tf('{0} {1}: applies to the preview and saved file', { 0: t(muted ? 'Unmute' : 'Mute'), 1: name })}
                 onPress={() => update({ muted: toggle(clip.muted, index) })}
               />
               {expands && (
@@ -234,8 +242,8 @@ export function EditTab({ clip, update, look, audioExpanded, onAudioExpanded }: 
                   icon="eye"
                   pressed={soloed}
                   tone="accent"
-                  label={`Listen alone to ${name}`}
-                  title={`${soloed ? 'Stop listening alone to' : 'Listen alone to'} ${name} (preview only)`}
+                  label={tf('Listen alone to {0}', { 0: name })}
+                  title={tf('{0} {1} (preview only)', { 0: t(soloed ? 'Stop listening alone to' : 'Listen alone to'), 1: name })}
                   onPress={() => update({ solo: toggle(clip.solo, index) })}
                 />
               )}
@@ -244,28 +252,31 @@ export function EditTab({ clip, update, look, audioExpanded, onAudioExpanded }: 
         }
         return (
           <Section
-            title="Audio"
-            aside={<Button variant="ghost" className="!h-6" isDisabled={!changed} onPress={() => update(defaults)}>Reset</Button>}
+            title={t('Audio')}
+            aside={<Button variant="ghost" className="!h-6" isDisabled={!changed} onPress={() => update(defaults)}>{t('Reset')}</Button>}
           >
-            {rows.length === 0 && <p className="text-[13px] leading-relaxed text-muted">No sound on this file's tracks.</p>}
+            {rows.length === 0 && <p className="text-[13px] leading-relaxed text-muted">{t("No sound on this file's tracks.")}</p>}
             {isUnknownMultitrack(clip.audio) && (
-              <p className="mb-2 text-[12px] leading-snug text-muted" title="These tracks are independent and have no labels. Unmute another track to mix it in.">
-                Unlabelled tracks. Track 1 plays first.
+              <p className="mb-2 text-[12px] leading-snug text-muted" title={t('These tracks are independent and have no labels. Unmute another track to mix it in.')}>
+                {t('Unlabelled tracks. Track 1 plays first.')}
               </p>
             )}
             {hasSources && (
               <div
                 className="divide-y divide-line border border-line bg-canvas"
-                title={`Levels and mutes are saved${rows.some((row) => row.kind === 'derived') ? ', and the saved file combines these tracks' : ''}.${expands ? ' The eye plays one source alone, in the preview only.' : ''}`}
+                title={tf('Levels and mutes are saved{0}{1}', {
+                  0: rows.some((row) => row.kind === 'derived') ? t(', and the saved file combines these tracks') : '',
+                  1: expands ? t('. The eye plays one source alone, in the preview only.') : '',
+                })}
               >
                 {expands && (
-                  <ChannelRow name="Combined" value={combined} muted={false} onChange={setCombined} strong>
+                  <ChannelRow name={t('Combined')} value={combined} muted={false} onChange={setCombined} strong>
                     <RowToggle
                       icon={audioExpanded ? 'chevronDown' : 'chevronRight'}
                       pressed={audioExpanded}
                       tone="plain"
-                      label={`${audioExpanded ? 'Hide' : 'Show'} the ${strips.length} audio sources`}
-                      title={`${audioExpanded ? 'Hide' : 'Show'} each source (${strips.length})`}
+                      label={tf('{0} the {1} audio sources', { 0: t(audioExpanded ? 'Hide' : 'Show'), 1: strips.length })}
+                      title={tf('{0} each source ({1})', { 0: t(audioExpanded ? 'Hide' : 'Show'), 1: strips.length })}
                       onPress={() => onAudioExpanded(!audioExpanded)}
                     />
                     {/* The eye's width, so the combined percentage lines up with each source's. */}
@@ -277,8 +288,8 @@ export function EditTab({ clip, update, look, audioExpanded, onAudioExpanded }: 
             )}
             {listening.length > 0 && (
               <div className="mt-2 flex items-center justify-between gap-2 border border-accent bg-accent-soft px-2 py-1 text-[12px] text-accent" role="status">
-                <span className="min-w-0 truncate" title={`Preview only: ${listeningNames}`}>Preview only: {listeningNames}</span>
-                <button type="button" className="btn btn-ghost !h-6 shrink-0 !px-1" onClick={() => update({ solo: clip.solo.map(() => false) })}>Clear</button>
+                <span className="min-w-0 truncate" title={tf('Preview only: {0}', { 0: listeningNames })}>{tf('Preview only: {0}', { 0: listeningNames })}</span>
+                <button type="button" className="btn btn-ghost !h-6 shrink-0 !px-1" onClick={() => update({ solo: clip.solo.map(() => false) })}>{t('Clear')}</button>
               </div>
             )}
             {locked.length > 0 && (
@@ -286,7 +297,7 @@ export function EditTab({ clip, update, look, audioExpanded, onAudioExpanded }: 
                 {locked.map((row) => (
                   <div key={row.index} className="flex items-center justify-between gap-2 text-[13px] leading-snug text-muted">
                     <span className="min-w-0 break-words" title={trackName(row.track, row.index)}>{trackName(row.track, row.index)}</span>
-                    <span className="shrink-0 text-faint">Levels locked</span>
+                    <span className="shrink-0 text-faint">{t('Levels locked')}</span>
                   </div>
                 ))}
               </div>
@@ -303,13 +314,13 @@ export function ColorTab({ clip, look }: { clip: SequenceClip; look: (patch: Loo
   const graded = clip.grade.brightness !== 100 || clip.grade.contrast !== 100 || clip.grade.saturation !== 100
   return (
     <div className="editor-sections">
-      <Section title="Color · all clips" aside={<Button variant="ghost" icon="refresh" className="h-6" isDisabled={!graded} onPress={() => look({ grade: FLAT })}>Reset</Button>}>
+      <Section title={t('Color · all clips')} aside={<Button variant="ghost" icon="refresh" className="h-6" isDisabled={!graded} onPress={() => look({ grade: FLAT })}>{t('Reset')}</Button>}>
         <div className="flex flex-col gap-1.5">
           {(['brightness', 'contrast', 'saturation'] as const).map((key) => (
             <div key={key} className="flex items-center gap-3">
-              <span className="label w-[92px] shrink-0">{key}</span>
+              <span className="label w-[92px] shrink-0">{t(GRADE_LABEL[key])}</span>
               <Slider
-                label={key}
+                label={t(GRADE_LABEL[key])}
                 value={clip.grade[key]}
                 min={0}
                 max={200}
@@ -331,9 +342,9 @@ export function SpeedTab({ clip, update }: { clip: SequenceClip; update: (patch:
   const retimed = clip.speed !== 1
   return (
     <div className="editor-sections">
-      <Section title="Speed" aside={<span className="num text-[13px] text-muted">{duration(keptLength(clip.parts))}{retimed && ` → ${duration(clipOutputLength(clip))}`}</span>}>
-        <StepSlider label="Speed" value={String(clip.speed)} onChange={(value) => update({ speed: Number(value) })} options={SPEEDS.map((s) => ({ value: String(s), label: `${s}x` }))} />
-        <p className="mt-3 text-[13px] leading-relaxed text-muted">One speed for the whole clip. Split it first to give each part its own.</p>
+      <Section title={t('Speed')} aside={<span className="num text-[13px] text-muted">{duration(keptLength(clip.parts))}{retimed && ` → ${duration(clipOutputLength(clip))}`}</span>}>
+        <StepSlider label={t('Speed')} value={String(clip.speed)} onChange={(value) => update({ speed: Number(value) })} options={SPEEDS.map((s) => ({ value: String(s), label: `${s}x` }))} />
+        <p className="mt-3 text-[13px] leading-relaxed text-muted">{t('One speed for the whole clip. Split it first to give each part its own.')}</p>
       </Section>
     </div>
   )
@@ -377,16 +388,16 @@ export function ExportTab(p: ExportPanel) {
   return (
     <div className="editor-sections flex min-h-full flex-col">
       <div inert={p.replacing} className="flex-1">
-        <Section title="Quality">
-          <Select label="Quality" value={p.quality} onChange={p.onQuality} options={QUALITY.map((q) => ({ value: q.value, label: q.label, hint: q.hint }))} className="w-full" />
+        <Section title={t('Quality')}>
+          <Select label={t('Quality')} value={p.quality} onChange={p.onQuality} options={QUALITY.map((q) => ({ value: q.value, label: t(q.label), hint: t(q.hint) }))} className="w-full" />
         </Section>
-        <Section title="Size">
+        <Section title={t('Size')}>
           <Select
-            label="Output size"
+            label={t('Output size')}
             value={p.resolution}
             onChange={(value) => p.onResolution(String(value))}
             options={[
-              { value: 'original', label: `Original (${p.frameWidth}×${p.frameHeight})` },
+              { value: 'original', label: tf('Original ({0}×{1})', { 0: p.frameWidth, 1: p.frameHeight }) },
               ...[1440, 1080, 720].filter((h) => h < p.frameHeight).map((h) => ({ value: String(h), label: `${h}p` })),
             ]}
             className="w-full"
@@ -394,16 +405,16 @@ export function ExportTab(p: ExportPanel) {
           {p.clips > 1 && (
             <p
               className="mt-2 text-[12px] leading-snug text-muted"
-              title="Every clip is re-encoded to the first one's shape, with its own crop, colour, speed and levels."
+              title={t("Every clip is re-encoded to the first one's shape, with its own crop, colour, speed and levels.")}
             >
-              {p.clips} clips, joined in order.
+              {tf('{0} clips, joined in order.', { 0: p.clips })}
             </p>
           )}
         </Section>
-        <Section title="File name">
+        <Section title={t('File name')}>
           <input
             id="export-name"
-            aria-label="File name of the saved copy"
+            aria-label={t('File name of the saved copy')}
             className="field w-full"
             value={p.name}
             onChange={(event) => p.onName(event.target.value)}
@@ -414,7 +425,7 @@ export function ExportTab(p: ExportPanel) {
           />
           {p.nameError
             ? <p id="export-name-error" className="mt-2 text-[13px] leading-snug text-warn">{p.nameError}</p>
-            : <p id="export-name-hint" className="mt-2 text-[12px] leading-snug text-faint" title=".mp4 is added when it is left off.">Saved in Edits as .mp4</p>}
+            : <p id="export-name-hint" className="mt-2 text-[12px] leading-snug text-faint" title={t('.mp4 is added when it is left off.')}>{t('Saved in Edits as .mp4')}</p>}
         </Section>
         {p.warning && <p className="px-3 py-3 text-[13px] leading-snug text-warn">{p.warning}</p>}
       </div>
@@ -424,8 +435,8 @@ export function ExportTab(p: ExportPanel) {
             {p.progress.map((entry) => (
               <div key={entry.id} className="mb-2 last:mb-0">
                 <div className="flex items-center justify-between text-[14px] font-bold text-accent">
-                  <span>Saving… {Math.round(entry.value * 100)}%</span>
-                  <button type="button" onClick={() => p.onCancel(entry.id)} className="text-[13px] text-muted hover:text-ink">Cancel</button>
+                  <span>{tf('Saving… {0}%', { 0: Math.round(entry.value * 100) })}</span>
+                  <button type="button" onClick={() => p.onCancel(entry.id)} className="text-[13px] text-muted hover:text-ink">{t('Cancel')}</button>
                 </div>
                 <div className="cells mt-2 h-[8px] overflow-hidden">
                   {/* G11: the bar moves by scaleX, eased on the base token (a transform, not a width). */}
@@ -436,24 +447,24 @@ export function ExportTab(p: ExportPanel) {
           </div>
         ) : (
           <>
-            <Button variant="primary" icon="save" isDisabled={!p.exportable || p.busy || !!p.nameError} onPress={() => p.onSave(false)}>Save a copy</Button>
-            <Button icon="share" isDisabled={!p.exportable || p.busy || !!p.nameError} onPress={() => p.onSave(true)}>Save & share</Button>
-            {p.canReplace && <Button variant="ghost" isDisabled={!p.exportable || p.busy} onPress={p.onReplace}>Replace original…</Button>}
-            {!p.clipsDir && <div className="text-[13px] text-warn">The clips folder is unavailable. Check the engine connection.</div>}
+            <Button variant="primary" icon="save" isDisabled={!p.exportable || p.busy || !!p.nameError} onPress={() => p.onSave(false)}>{t('Save a copy')}</Button>
+            <Button icon="share" isDisabled={!p.exportable || p.busy || !!p.nameError} onPress={() => p.onSave(true)}>{t('Save & share')}</Button>
+            {p.canReplace && <Button variant="ghost" isDisabled={!p.exportable || p.busy} onPress={p.onReplace}>{t('Replace original…')}</Button>}
+            {!p.clipsDir && <div className="text-[13px] text-warn">{t('The clips folder is unavailable. Check the engine connection.')}</div>}
           </>
         )}
         {p.done && (
           <div className="border border-line bg-canvas p-3 text-[13px]">
             <div className="flex items-center gap-2">
               {/* G11: completion pops a check from 0.6 to 1 (bx-check-pop). */}
-              <span className="bx-check-pop inline-flex items-center gap-1 bg-accent px-1.5 text-[13px] font-bold leading-[18px] text-on-accent"><Icon name="check" size={12} />saved</span>
+              <span className="bx-check-pop inline-flex items-center gap-1 bg-accent px-1.5 text-[13px] font-bold leading-[18px] text-on-accent"><Icon name="check" size={12} />{t('saved')}</span>
               <span className="truncate font-bold text-ink" title={p.done}>{fileName(p.done)}</span>
             </div>
-            {p.doneStale && <div className="mt-2 text-muted">Your edit has changed since this save.</div>}
+            {p.doneStale && <div className="mt-2 text-muted">{t('Your edit has changed since this save.')}</div>}
             <div className="mt-2 flex flex-wrap gap-1">
-              {p.doneShareable && <Button icon="share" variant="ghost" isDisabled={!p.shareable} onPress={p.onShare}>Share</Button>}
-              <Button icon="folder" variant="ghost" onPress={p.onShow}>Show</Button>
-              <Button icon="copy" variant="ghost" onPress={p.onCopy}>Copy</Button>
+              {p.doneShareable && <Button icon="share" variant="ghost" isDisabled={!p.shareable} onPress={p.onShare}>{t('Share')}</Button>}
+              <Button icon="folder" variant="ghost" onPress={p.onShow}>{t('Show')}</Button>
+              <Button icon="copy" variant="ghost" onPress={p.onCopy}>{t('Copy')}</Button>
             </div>
           </div>
         )}
