@@ -6,11 +6,11 @@
 // adds only the React hook.
 
 import { useSyncExternalStore } from 'react'
-import { language, subscribe } from './i18n.core'
-import type { Language } from './i18n.core'
+import { language, subscribe } from './i18n.core.ts'
+import type { Language } from './i18n.core.ts'
 
-export type { Language } from './i18n.core'
-export { resolveLanguage, setLanguage, language, t, tf, tn } from './i18n.core'
+export type { Language } from './i18n.core.ts'
+export { resolveLanguage, setLanguage, language, t, tf, tn } from './i18n.core.ts'
 
 /** Subscribes a component to language changes; the value itself is only read through t(). */
 export function useLanguage(): Language {

@@ -10,6 +10,7 @@ param(
   [string]$Target = '',
   [switch]$ConfigureOnly,
   [switch]$NoStage,
+  [switch]$ProductOnly,
   # Automatic download and install are on by default; pass -AutoUpdate:$false to build check-and-notify only.
   [switch]$AutoUpdate = $true
 )
@@ -101,6 +102,7 @@ if ($ConfigureOnly) { return }
 if ($Target -notin @('buffrx-ui', 'buffrx-share')) {
   $buildArgs = @('--build', (Join-Path $root 'build'))
   if ($Target) { $buildArgs += @('--target', $Target) }
+  elseif ($ProductOnly) { $buildArgs += @('--target', 'buffrx-engine', 'buffrx-launcher') }
   Invoke-Step 'build' { & $paths.cmake @buildArgs }
 }
 
@@ -125,7 +127,16 @@ $env:RC = Join-Path $paths.llvm_bin 'llvm-rc.exe'
 $env:PATH = (Join-Path $cargoHome 'bin') + ';' + $mingwBin + ';' + $env:PATH
 # Panic locations carry the path a crate was compiled from. Without this, published binaries name the
 # build machine's folder; map the repository (and the Cargo registry inside it) to ".".
-$env:RUSTFLAGS = (@($env:RUSTFLAGS, "--remap-path-prefix=$root=.") -join ' ').Trim()
+# Cargo splits RUSTFLAGS at spaces, including spaces inside the checkout path. Its encoded form
+# keeps the remap option a single argument and also preserves any existing encoded flags.
+$rustFlags = if ($env:CARGO_ENCODED_RUSTFLAGS) {
+  @($env:CARGO_ENCODED_RUSTFLAGS -split [char]31)
+} elseif ($env:RUSTFLAGS) {
+  @($env:RUSTFLAGS -split '\s+' | Where-Object { $_ })
+} else {
+  @()
+}
+$env:CARGO_ENCODED_RUSTFLAGS = (@($rustFlags) + "--remap-path-prefix=$root=.") -join [char]31
 # The page is embedded into the shell when main.rs is compiled, and cargo does not notice that ui/dist changed: a shell built
 # after a page change carried the old page (the viewer ran the editor's bundle and never got to its first frame). Touching
 # main.rs makes cargo embed what is in ui/dist now.

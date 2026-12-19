@@ -12,7 +12,7 @@
 // Frames stay exactly as the engine sends them here; lib/api.ts is the single place their field
 // names are translated.
 
-import { tf } from './i18n'
+import { tf } from './i18n.core.ts'
 
 export type Transport = 'tauri' | 'dev' | 'mock' | 'webview'
 export type Json = Record<string, unknown>

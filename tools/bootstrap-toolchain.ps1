@@ -6,11 +6,13 @@
 #
 # -ShareSpike also fetches the peer-to-peer live-link spike's sources (libdatachannel and what it
 # builds from: libjuice, usrsctp, plog, Mbed TLS). Nothing the product ships needs them.
+# -ProbeTools also fetches the standalone FFmpeg developer diagnostics, outside the product runtime.
 
-param([switch]$ShareSpike, [switch]$Minimal)
+param([switch]$ShareSpike, [switch]$Minimal, [switch]$ProbeTools)
 
 $ErrorActionPreference = 'Stop'
 if ($Minimal -and $ShareSpike) { throw 'Choose -Minimal or -ShareSpike, not both.' }
+if ($Minimal -and $ProbeTools) { throw 'Probe tools require the full toolchain setup.' }
 if ($env:OS -ne 'Windows_NT') { throw 'The native toolchain requires Windows. Editor checks can run on other systems.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
 
@@ -161,6 +163,12 @@ $config = [ordered]@{
   webview2_loader  = (Join-Path $wv2Root 'build\native\x64\WebView2Loader.dll')
   imgui_root       = (Get-SingleDirectory $imgui)
   jetbrains_mono_root = $jetbrainsMono
+}
+
+if ($ProbeTools -or (Test-Path -LiteralPath (Join-Path $work 'ffmpeg-cli\.complete'))) {
+  # Standalone FFprobe for the developer's capture diagnostics, kept outside runtime/ and packages.
+  $cli = Get-PinnedPackage 'ffmpeg-cli' 'https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip' '60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba'
+  $config['ffprobe'] = Join-Path (Get-SingleDirectory $cli) 'bin\ffprobe.exe'
 }
 
 if ($ShareSpike) {

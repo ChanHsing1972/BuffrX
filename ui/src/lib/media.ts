@@ -2,7 +2,7 @@
 // line is the answer (src/engine/media_export.cpp).
 
 import { shell } from './bridge'
-import { t } from './i18n'
+import { t } from './i18n.core.ts'
 import { createMediaWork } from './media_queue'
 
 /** One engine run. `id` names the process, so a read the editor has left can be ended before it finishes. */

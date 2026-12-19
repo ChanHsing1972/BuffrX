@@ -1,5 +1,7 @@
 # Developing BuffrX
 
+[BuffrX-CN 本地开发指南](DEVELOPMENT_CN.md)
+
 Start with the route your change needs. Run commands from the repository root.
 The scripts work with Windows PowerShell 5.1; for Docs/Editor checks on Linux use
 PowerShell 7 (`pwsh`) instead of `powershell`, or use the npm commands below.

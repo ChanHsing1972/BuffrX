@@ -5,8 +5,8 @@
 // English strings are the keys, exactly as in the engine's native interface. A string with no entry stays
 // English, so a newly added upstream string is never blank.
 
-import { zh } from './i18n.zh'
-import { zhTimeline } from './i18n.zh.timeline'
+import { zh } from './i18n.zh.ts'
+import { zhTimeline } from './i18n.zh.timeline.ts'
 
 export type Language = 'en' | 'zh-CN'
 

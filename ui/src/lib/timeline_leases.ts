@@ -6,7 +6,7 @@
 // or stalled source read can never hold back a release, and a closing window can go without waiting for it.
 // Two proofs can be outstanding at once, so each carries the attempt and the link it was sent for.
 
-import { t } from './i18n'
+import { t } from './i18n.core.ts'
 
 /**
  * How long a closing window waits for its releases. A pin still on its way keeps the release queued behind

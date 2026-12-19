@@ -1,7 +1,7 @@
 // The name a saved copy is given in the export tab: one Windows file name, always .mp4, never a path.
 // Pure, so every rule is tested without a window.
 
-import { t } from './i18n'
+import { t } from './i18n.core.ts'
 
 export const EXPORT_EXTENSION = '.mp4'
 

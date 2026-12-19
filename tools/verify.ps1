@@ -121,13 +121,23 @@ try {
     $rust = Get-Content -LiteralPath $rustManifest -Raw | ConvertFrom-Json
     $llvmBin = (Get-Content -LiteralPath $toolFile -Raw | ConvertFrom-Json).llvm_root + '\bin'
     $cargoHome = Join-Path $root 'work/cargo'
-    $saved = @{ CARGO_HOME = $env:CARGO_HOME; RUSTUP_HOME = $env:RUSTUP_HOME; RUSTUP_TOOLCHAIN = $env:RUSTUP_TOOLCHAIN; PATH = $env:PATH; RC = $env:RC }
+    $saved = @{ CARGO_HOME = $env:CARGO_HOME; RUSTUP_HOME = $env:RUSTUP_HOME; RUSTUP_TOOLCHAIN = $env:RUSTUP_TOOLCHAIN; PATH = $env:PATH; RC = $env:RC; BUFFRX_LLVM_RC = $env:BUFFRX_LLVM_RC; CARGO_ENCODED_RUSTFLAGS = $env:CARGO_ENCODED_RUSTFLAGS }
     try {
       $env:CARGO_HOME = $cargoHome
       $env:RUSTUP_HOME = Join-Path $root 'work/rustup'
       $env:RUSTUP_TOOLCHAIN = $rust.toolchain
       $env:RC = Join-Path $llvmBin 'llvm-rc.exe'
+      $env:BUFFRX_LLVM_RC = $env:RC
       $env:PATH = (Join-Path $cargoHome 'bin') + ';' + $llvmBin + ';' + $env:PATH
+      # Match build.ps1, including a checkout path containing spaces, to reuse compiled crates.
+      $rustFlags = if ($env:CARGO_ENCODED_RUSTFLAGS) {
+        @($env:CARGO_ENCODED_RUSTFLAGS -split [char]31)
+      } elseif ($env:RUSTFLAGS) {
+        @($env:RUSTFLAGS -split '\s+' | Where-Object { $_ })
+      } else {
+        @()
+      }
+      $env:CARGO_ENCODED_RUSTFLAGS = (@($rustFlags) + "--remap-path-prefix=$root=.") -join [char]31
       # Release profile: the full build has already compiled these dependencies the same way.
       foreach ($crate in 'src-share', 'src-tauri') {
         Invoke-Check "rust tests ($crate)" {

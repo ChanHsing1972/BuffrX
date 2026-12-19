@@ -6175,7 +6175,7 @@ void test_window_thread_routes() {
   const size_t quit = main_source.find("case PlatformWindow::kMenuQuit:");
   const size_t quit_end = quit == std::string::npos ? std::string::npos : main_source.find("case PlatformWindow::kMenuQuitNow:", quit);
   const std::string quit_route = quit == std::string::npos ? std::string() : main_source.substr(quit, quit_end - quit);
-  const size_t asked = quit_route.find("MessageBoxA");
+  const size_t asked = quit_route.find("MessageBoxW");
   const size_t queued = quit_route.find("queue_action(\"quit_now\")");
   check(asked != std::string::npos && queued != std::string::npos && asked < queued,
         "Quit asks on the window thread, then queues the stop");

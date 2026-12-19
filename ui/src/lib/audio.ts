@@ -13,7 +13,7 @@
 // the preview then monitors the sources alone (never the mix as well, which would double every sound),
 // and the export rebuilds track 1 so an ordinary player hears the edit.
 
-import { t, tf } from './i18n'
+import { t, tf } from './i18n.core.ts'
 
 export type AudioRole = 'mix' | 'desktop' | 'microphone' | 'application' | 'combined' | 'empty' | 'track' | ''
 

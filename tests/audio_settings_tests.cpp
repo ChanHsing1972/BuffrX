@@ -177,9 +177,9 @@ int test_audio_settings() {
          "a program that is not running says waiting");
   expect(failures, strip(true, false, true, "covered", true) == bx::ui::StripState::shared,
          "an app carried by another slot's capture says shared");
-  expect(failures, std::string(bx::ui::audio_strip_label(bx::ui::StripState::recording)) == "Recording" &&
-                       std::string(bx::ui::audio_strip_label(bx::ui::StripState::muted)) == "Muted",
-         "the strip's labels are the short words the mixer draws");
+  expect(failures, std::string(bx::ui::audio_strip_label(bx::ui::StripState::recording)) == bx::i18n::tr("Recording in progress") &&
+                       std::string(bx::ui::audio_strip_label(bx::ui::StripState::muted)) == bx::i18n::tr("Muted"),
+         "the strip's labels are the localized words the mixer draws");
 
   // Reset volume writes that one field: the mute stays as it was and every other entry and key is carried
   // through, so a muted channel comes back at the gain it was reset to, still muted.

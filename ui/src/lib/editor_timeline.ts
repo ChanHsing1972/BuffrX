@@ -1,4 +1,4 @@
-import { t } from './i18n'
+import { t } from './i18n.core.ts'
 import type { TimelineChunk } from './timeline/model'
 import type { SequenceClip } from './sequence'
 import type { Part } from './segments'

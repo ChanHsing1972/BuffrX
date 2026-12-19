@@ -1,7 +1,7 @@
 // How numbers read in the interface. Rewind's conventions: "0:42", "12:46 PM" today / "Oct 12" before,
 // sizes in lowercase kb / mb / gb.
 
-import { t, tf } from './i18n'
+import { t, tf } from './i18n.core.ts'
 
 export function duration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0:00'
