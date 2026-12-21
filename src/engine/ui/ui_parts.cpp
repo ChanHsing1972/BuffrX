@@ -895,10 +895,12 @@ void run_media_action(ViewEnv& env, const std::string& action, const UiMedia& it
   } else if (action == "open") {
     env.store.attempt("clips.open", args, "The file did not open");
   } else if (action == "rename") {
+    if (env.panel.rename_busy) return;
     env.panel.renaming = item;
     env.panel.rename_text = file_stem(item.file);
     env.panel.rename_problem_text.clear();
     env.panel.rename_open = true;
+    env.panel.rename_focus_pending = true;
   } else if (action == "delete") {
     env.panel.removing = item;
     env.panel.remove_open = true;
@@ -2507,7 +2509,10 @@ void media_dialogs(ViewEnv& env) {
   if (begin_dialog("##rename", panel.renaming.clip ? "Rename clip" : "Rename screenshot", panel.rename_open)) {
     const std::string name = file_name(panel.renaming.file);
     const std::string extension = name.substr(file_stem(panel.renaming.file).size());
-    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    if (panel.rename_focus_pending || ImGui::IsWindowAppearing()) {
+      ImGui::SetKeyboardFocusHere();
+      panel.rename_focus_pending = false;
+    }
     const float field = ImGui::GetContentRegionAvail().x - text_width(fonts().body, extension) - px(10);
     ImGui::PushFont(fonts().body);
     ImGui::SetNextItemWidth(field);
@@ -2520,7 +2525,8 @@ void media_dialogs(ViewEnv& env) {
     text(fonts().body, pal().faint, extension);
     if (!panel.rename_problem_text.empty()) text(fonts().small, pal().danger, panel.rename_problem_text);
     align_right(px(180));
-    if (dialog_button("Cancel##rename", Variant::ghost) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    if (dialog_button("Cancel##rename", Variant::ghost, nullptr, panel.rename_busy) ||
+        (!panel.rename_busy && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
       panel.rename_open = false;
       close_sheet();
     } else {
@@ -2568,10 +2574,9 @@ void media_dialogs(ViewEnv& env) {
                               });
       }
     }
-    // The popup closes when the state says so. `IsPopupOpen("##rename")` answered false here: a popup
-  // name resolves against the current ID stack, so the check never matched and the dialog stayed on
-  // screen (and kept every panel key to itself) after the rename had already been saved.
-  if (!panel.rename_open) close_sheet();
+    // The popup closes when the state says so. A popup name resolves against the current ID stack,
+    // so testing IsPopupOpen here could leave a saved dialog on screen intercepting every key.
+    if (!panel.rename_open) close_sheet();
     end_dialog();
   }
 

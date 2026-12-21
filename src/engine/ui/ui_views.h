@@ -228,6 +228,7 @@ struct PanelState {
   bool rename_open = false, remove_open = false;
   std::string rename_text, rename_problem_text;
   bool rename_busy = false;
+  bool rename_focus_pending = false;
   Advanced advanced;
   LiveStrip live;
   bool saving = false;

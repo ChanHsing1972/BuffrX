@@ -1646,6 +1646,10 @@ int main(int argc, char** argv) {
   });
 
   uint32_t last_tick = GetTickCount();
+  constexpr uint32_t kBusyTickRetryMs = 25;
+  uint32_t tick_deferred_since = 0;
+  bool tick_deferred = false;
+  bool tick_deferred_warned = false;
   // The heartbeat: the tick every 250 ms and the status every 500 ms. The main loop calls these, and so
   // does the interface while Windows runs its own loop for a dragged or resized panel - the engine's
   // loop does not come round then, and the watchdog, the levels and the status must not stop with it.
@@ -1655,7 +1659,22 @@ int main(int argc, char** argv) {
     heartbeat = now;
     if (now - last_tick >= 250) {
       last_tick = now;
-      std::lock_guard<std::mutex> engine_lock(protocol.engine_mutex());
+      // An encoder swap, a rebuild or a slow command can hold this lock for seconds. The capture
+      // work is already serialized with that owner. Keep pumping Windows messages and retry shortly.
+      std::unique_lock<std::mutex> engine_lock(protocol.engine_mutex(), std::try_to_lock);
+      if (!engine_lock.owns_lock()) {
+        last_tick = now - (250 - kBusyTickRetryMs);
+        if (!tick_deferred) {
+          tick_deferred = true;
+          tick_deferred_since = now;
+        } else if (!tick_deferred_warned && now - tick_deferred_since >= 750) {
+          tick_deferred_warned = true;
+          BX_LOG_WARN("engine tick deferred by %s", engine_lock_watch().describe().c_str());
+        }
+        return;
+      }
+      tick_deferred = false;
+      tick_deferred_warned = false;
       const uint32_t tick_started = GetTickCount();
       lock_wait_ms = tick_started - now;
       const LockWatch::Scope held(engine_lock_watch(), "the tick");
@@ -1903,7 +1922,8 @@ int main(int argc, char** argv) {
   auto audio_beat = [&](uint32_t now) {
     const bool wanted = ui_host.audio_meter_visible();
     if (wanted != meter_requested) {
-      std::lock_guard<std::mutex> engine_lock(protocol.engine_mutex());
+      std::unique_lock<std::mutex> engine_lock(protocol.engine_mutex(), std::try_to_lock);
+      if (!engine_lock.owns_lock()) return;
       host.set_audio_metering(wanted);
       meter_requested = wanted;
       meters_were_active = false;
@@ -2023,16 +2043,10 @@ int main(int argc, char** argv) {
     // it has recovered by a gigabyte.
     if (now - last_disk_check >= kDiskCheckMs) {
       last_disk_check = now;
-      // Pipe threads change the config under the engine lock; copy what the check needs.
-      std::string clips_dir;
-      int min_free_gb = 1;
-      {
-        std::lock_guard<std::mutex> engine_lock(protocol.engine_mutex());
-        clips_dir = config.clips_dir;
-        min_free_gb = config.min_free_gb;
-      }
-      const int64_t free_bytes = volume_free_bytes(clips_dir);
-      const int64_t floor = static_cast<int64_t>(std::max(1, min_free_gb)) * 1024 * 1024 * 1024;
+      // Use the settings snapshot the tick already publishes for the window thread.
+      const Config settings = ui_settings();
+      const int64_t free_bytes = volume_free_bytes(settings.clips_dir);
+      const int64_t floor = static_cast<int64_t>(std::max(1, settings.min_free_gb)) * 1024 * 1024 * 1024;
       if (free_bytes > 0 && free_bytes < floor && !low_disk_warned) {
         low_disk_warned = true;
         char size[32];

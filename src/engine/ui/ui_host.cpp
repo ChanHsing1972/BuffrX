@@ -1354,7 +1354,7 @@ void UiHost::minimise() {
 }
 
 void UiHost::cancel_recorder() {
-  if (!panel_.recorder_open && panel_.recording.empty()) return;
+  if (!panel_.recorder_open && panel_.recording.empty() && !capturing_keys_) return;
   // A panel closed mid-rebind: let go of the keys and give the hotkeys back, as Cancel would.
   panel_.recording.clear();
   panel_.recorder_preview.clear();
@@ -2631,6 +2631,10 @@ InputKind message_kind(UINT message) {
     case WM_SYSKEYUP:
     case WM_CHAR:
     case WM_SYSCHAR:
+    case WM_IME_STARTCOMPOSITION:
+    case WM_IME_COMPOSITION:
+    case WM_IME_ENDCOMPOSITION:
+    case WM_IME_CHAR:
       return InputKind::key;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONUP:
@@ -2671,6 +2675,11 @@ LRESULT CALLBACK UiHost::window_proc(HWND hwnd, UINT message, WPARAM wparam, LPA
 LRESULT UiHost::handle(UiWindow& window, UINT message, WPARAM wparam, LPARAM lparam) {
   HWND hwnd = window.hwnd;
   const uint32_t now = GetTickCount();
+  const bool keyboard_message = message >= WM_KEYFIRST && message <= WM_KEYLAST;
+  const bool ime_message = message == WM_IME_STARTCOMPOSITION || message == WM_IME_COMPOSITION ||
+                           message == WM_IME_ENDCOMPOSITION || message == WM_IME_CHAR;
+  // A stale recorder must not swallow text after its dialog has closed.
+  if (capturing_keys_ && keyboard_message && panel_.recording.empty()) cancel_recorder();
   switch (message) {
     case kEditorLeaving:
       if (editor_process_ && editor_mode_) {
@@ -2994,7 +3003,10 @@ LRESULT UiHost::handle(UiWindow& window, UINT message, WPARAM wparam, LPARAM lpa
       // The quick panel stays where it is when another app takes the focus: it is a floating widget, closed by
       // its own button, Esc or the tray icon. The panel is never on top; the quick panel always is.
       window.dirty = true;
-      if (LOWORD(wparam) != WA_INACTIVE) window.input_fresh = true;  // an activation draws at once, even a spent window's
+      if (LOWORD(wparam) != WA_INACTIVE) {
+        window.input_fresh = true;  // an activation draws at once, even a spent window's
+        if (!window.tray && panel_.rename_open && !panel_.rename_busy) panel_.rename_focus_pending = true;
+      }
       break;
     case WM_SYSCOMMAND:
       if ((wparam & 0xFFF0) == SC_KEYMENU) return 0;  // no menu: Alt must never steal focus
@@ -3041,7 +3053,7 @@ LRESULT UiHost::handle(UiWindow& window, UINT message, WPARAM wparam, LPARAM lpa
     ImGui::SetCurrentContext(window.imgui);
     const LRESULT handled = ImGui_ImplWin32_WndProcHandler(hwnd, message, wparam, lparam);
     ImGui::SetCurrentContext(previous);
-    if ((message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || (message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
+    if ((message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || keyboard_message || ime_message ||
         message == WM_MOUSELEAVE || message == WM_SETFOCUS || message == WM_KILLFOCUS) {
       // A move on its own (no button held, no wheel, no key) wakes only the window the user operates (pointer_move_wakes); a click,
       // a drag, the wheel or a key always wakes it.
@@ -3055,6 +3067,9 @@ LRESULT UiHost::handle(UiWindow& window, UINT message, WPARAM wparam, LPARAM lpa
       }
     }
     if (handled) return handled;
+    // The ImGui backend queues WM_CHAR but returns zero. This frameless window has no system menu,
+    // so neither character message should fall through to DefWindowProc and produce the menu beep.
+    if (message == WM_CHAR || message == WM_SYSCHAR) return 0;
   }
   return DefWindowProcW(hwnd, message, wparam, lparam);
 }

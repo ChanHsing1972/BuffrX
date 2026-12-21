@@ -6209,6 +6209,10 @@ void test_window_thread_routes() {
         "beat_tick marks the window thread alive");
   check(main_source.find("heartbeat = loop_started") == std::string::npos,
         "the loop no longer marks it twice");
+  const size_t beat_status = main_source.find("// The full status", beat);
+  check(beat != std::string::npos && beat_status != std::string::npos &&
+            main_source.substr(beat, beat_status - beat).find("std::try_to_lock") != std::string::npos,
+        "the window thread does not wait for a long-running engine command before pumping messages");
   check(main_source.find("ui_host.set_modal_heartbeat(modal_beat);") != std::string::npos,
         "the panel's modal loop runs the same beat");
   check(main_source.find("window.set_modal_heartbeat(modal_beat);") != std::string::npos,
@@ -6262,6 +6266,14 @@ void test_ui_host_lifetimes() {
         "destroying the panel cancels it too");
   check(body("void UiHost::destroy_window").find("window.get() == main_.get()") != std::string::npos,
         "the cancel belongs to the panel's window");
+  check(body("void UiHost::cancel_recorder").find("!capturing_keys_") != std::string::npos,
+        "a stale key capture can be cancelled after its dialog has gone");
+  check(body("LRESULT UiHost::handle").find("message == WM_CHAR || message == WM_SYSCHAR") != std::string::npos,
+        "native text input is consumed after dispatch instead of reaching the system menu beeper");
+  const std::string parts = read_engine_source("/src/engine/ui/ui_parts.cpp");
+  check(parts.find("rename_focus_pending = true") != std::string::npos &&
+            parts.find("rename_focus_pending || ImGui::IsWindowAppearing()") != std::string::npos,
+        "every rename request focuses its input even when an existing modal is reused");
 
   // B15: an editor that never puts its window inside the panel is given up on, and ended after a grace period.
   check(host.find("kEditorLoadTimeoutMs") != std::string::npos && host.find("kEditorKillGraceMs") != std::string::npos,
