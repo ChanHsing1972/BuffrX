@@ -25,14 +25,18 @@ bool abandoned_outputs_exhausted(uint64_t abandoned_count);
 
 enum class WatchdogAction {
   none,   // nothing to do this tick
-  stop,   // the output is still up but the user asked for no buffer: finish stopping it
+  stop,   // the output is still up and a stop (including a restart's stop) needs to finish
   start,  // the user wants the buffer and it is not running: start it
   restart,// the buffer is running but its frame counter froze: restart it
 };
 
 // One tick of the watchdog. `stall_ticks_over` is the stall counter already past its limit (the
 // caller owns the counting and the restart cooldown, both of which are time, not policy).
-WatchdogAction watchdog_action(bool intent, bool active, bool stall_ticks_over);
+WatchdogAction watchdog_action(bool intent, bool active, bool stall_ticks_over, bool stopping = false);
+
+// A game hook can block the game's present. Only a named target can be recovered by window capture.
+enum class HookStallAction { none, window_fallback, release_retiring, stop };
+HookStallAction hook_stall_action(bool current_hook, bool retiring_hook, bool named_game);
 
 // What the interface shows: "on" while the ring runs, "starting" while it is wanted but not running
 // yet (the source has no frame, a game has not hooked), "stopping" while a stop is unwinding, "off".

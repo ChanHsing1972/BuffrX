@@ -9,13 +9,19 @@ bool abandoned_outputs_exhausted(uint64_t abandoned_count) {
   return abandoned_count >= kMaxAbandonedOutputs;
 }
 
-WatchdogAction watchdog_action(bool intent, bool active, bool stall_ticks_over) {
+WatchdogAction watchdog_action(bool intent, bool active, bool stall_ticks_over, bool stopping) {
   // The user's decision comes first and is never second-guessed. A stop that has not finished
   // unwinding is still a stop: reporting the output as running here is what let the stall detector
   // restart a buffer the user had just stopped.
   if (!intent) return active ? WatchdogAction::stop : WatchdogAction::none;
+  if (active && stopping) return WatchdogAction::stop;
   if (!active) return WatchdogAction::start;
   return stall_ticks_over ? WatchdogAction::restart : WatchdogAction::none;
+}
+
+HookStallAction hook_stall_action(bool current_hook, bool retiring_hook, bool named_game) {
+  if (current_hook) return named_game ? HookStallAction::window_fallback : HookStallAction::stop;
+  return retiring_hook ? HookStallAction::release_retiring : HookStallAction::none;
 }
 
 const char* buffer_state_name(bool intent, bool active, bool stopping) {

@@ -792,6 +792,10 @@ bool ObsHost::configure_capture(const Config& requested, std::string& error, boo
     followed.capture_mode = "display";
   }
   const Config& config = follow ? followed : requested;
+  if (config.capture_mode == "game" && !config.game_title.empty() &&
+      stalled_hook_exes_.count(buffrx::hook_exe_of(config.game_title))) {
+    window_fallback = true;
+  }
   // What the display choice means right now. Resolved once, before the old source is touched: a desk with no
   // display refuses the capture and leaves what is running alone, and the resolved index/device (never the
   // saved index) are the ones the source is given.
@@ -2491,6 +2495,11 @@ void ObsHost::release_current_output() {
 
 static bool source_has_frame(obs_source_t* source) {
   return source && obs_source_get_width(source) > 0 && obs_source_get_height(source) > 0;
+}
+
+static bool source_is_game_hook(obs_source_t* source) {
+  const char* id = source ? obs_source_get_unversioned_id(source) : nullptr;
+  return id && std::strcmp(id, "game_capture") == 0;
 }
 
 bool ObsHost::capture_item_ready() const { return source_has_frame(capture_source()); }
@@ -4638,11 +4647,15 @@ void ObsHost::watchdog() {
   // A game capture is on a shorter leash: its hook can hold the game's own present while it waits for us to take a
   // frame, so a stall that lasts seconds there is the game freezing, not just the buffer. Two and a half seconds is
   // long enough to tell a stall from a loading screen and short enough that the game is not left hanging.
-  const bool game_hook = capture_mode_now() == "game" && !follow_display_;
-  const buffrx::WatchdogAction action = buffrx::watchdog_action(buffer_intent_, active, stall_ticks_ > (game_hook ? 6 : 12));
+  const bool current_hook = source_is_game_hook(capture_source());
+  const bool retiring_hook = retiring_item_ && source_is_game_hook(obs_sceneitem_get_source(retiring_item_));
+  const auto hook_recovery = buffrx::hook_stall_action(current_hook, retiring_hook, !config_.game_title.empty());
+  const bool game_hook = hook_recovery != buffrx::HookStallAction::none;
+  const buffrx::WatchdogAction action =
+      buffrx::watchdog_action(buffer_intent_, active, stall_ticks_ > (game_hook ? 6 : 12), buffer_stopping_);
   if (action == buffrx::WatchdogAction::stop) {
-    // The user asked for no buffer and the output has not finished unwinding. Finishing the stop is
-    // the whole job; calling it running is what made the stall detector restart it a moment later.
+    // An explicit stop or the stop half of a restart has not finished unwinding. Keep the stopped
+    // state until libobs releases the output; intent decides whether it starts again afterwards.
     // The stop is issued once, and forced only when libobs has not finished it within the grace.
     const uint32_t now = GetTickCount();
     if (!buffer_stopping_) {
@@ -4662,7 +4675,7 @@ void ObsHost::watchdog() {
     // Recovering on its own is the difference between a tool a player trusts and one that quietly
     // stops working. A source still warming up is retried at the tick's pace, so the buffer follows
     // the fallback source by half a second instead of two; anything else keeps the slower retry.
-    const uint32_t retry_ms = capture_source_ready() ? 2000 : 500;
+    const uint32_t retry_ms = capture_source_ready() || !capture_item_ || game_fallback_ ? 2000 : 500;
     if (GetTickCount() - last_restart_tick_ > retry_ms) {
       last_restart_tick_ = GetTickCount();
       const bool was_running = buffer_active_;
@@ -4703,14 +4716,33 @@ void ObsHost::watchdog() {
     last_tick_frames_ = 0;
     BX_LOG_WARN("replay buffer stalled at %llu frames; restarting", static_cast<unsigned long long>(obs_output_get_total_frames(replay_)));
     if (game_hook) {
-      // Under a game hook the stall is the game waiting on us. Waiting for a salvage and restarting the encoder
-      // would keep the hook attached and the game waiting; letting go is the one thing that matters, so the
-      // buffer stops here and the person starts it again. The ring is still asked to write itself out, on its
-      // own thread and without a packet to start on: nothing here waits for it, and the footage used to be lost.
-      BX_LOG_ERROR("game capture stalled: stopping the buffer so the game is released");
+      // A stuck hook can hold the game's own present. Ask for salvage without waiting and release
+      // the hook immediately. A named game can continue on WGC without silently capturing the desktop.
+      BX_LOG_WARN("game capture stalled: releasing the game hook");
       salvage_buffer("the game capture froze", false, true);
-      if (on_notice) on_notice("Buffer stopped", "Game released so it stays responsive. Start the buffer again.");
       stop_buffer();
+      if (hook_recovery == buffrx::HookStallAction::stop) {
+        drop_retiring_capture();
+        if (capture_item_) {
+          obs_sceneitem_remove(capture_item_);
+          capture_item_ = nullptr;
+        }
+        if (on_notice) on_notice("Buffer stopped", "Game released so it stays responsive. Start the buffer again.");
+        return;
+      }
+      if (hook_recovery == buffrx::HookStallAction::window_fallback) {
+        stalled_hook_exes_.insert(buffrx::hook_exe_of(config_.game_title));
+        std::string error;
+        if (!configure_capture(config_, error, true, false)) {
+          BX_LOG_WARN("window fallback after a stalled hook could not start: %s", error.c_str());
+        }
+        BX_LOG_NOTE("game hook stalled; recovering on the same game's window");
+      } else {
+        drop_retiring_capture();
+      }
+      buffer_intent_ = true;
+      stall_reported_ = true;
+      if (on_notice) on_notice("Buffer paused", "The capture froze. The buffer starts again when it answers.");
       return;
     }
     // Before the stop below: the restart throws the ring away, and this is the last chance to keep it.
@@ -4742,13 +4774,6 @@ void ObsHost::watchdog() {
       last_error_ = restart_error;
       if (on_error) on_error("buffer", restart_error);
     }
-    return;
-  }
-  if (active && buffer_stopping_) {
-    // A stop of the engine's own has not landed yet (a stall restart, or a start asked for during a stop): the
-    // ring lets go on its next packet. It is not running, so it is not called running - that re-armed the stall
-    // detector on an output already being stopped - and the start action takes over the tick it is down.
-    buffer_active_ = false;
     return;
   }
   buffer_active_ = active;

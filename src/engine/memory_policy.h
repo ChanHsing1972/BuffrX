@@ -31,19 +31,34 @@ inline int64_t free_memory_reading(int64_t real_mb, const char* text) {
   return (end && *end == '\0') ? static_cast<int64_t>(value) : real_mb;
 }
 
-// While the buffer runs nothing else watches memory: when it falls under the capture's need one warn line names the cause, so a later
-// crash in engine.log has a reason beside it. Read every 5 s, said once per episode, never shown to the person (a game is in front).
+// Warn once per pressure episode. A reading just above the startup threshold is not a recovery:
+// games can oscillate around it for minutes. Rearm only after 30 seconds with at least 1 GiB free.
 struct MemoryWatch {
-  uint32_t next_ms = 0;
+  uint32_t sampled_ms = 0;
+  uint32_t recovery_ms = 0;
+  bool sampled = false;
+  bool recovering = false;
   bool low = false;
   // True when the warn line is due now.
   bool observe(int64_t free_mb, bool buffering, uint32_t now_ms) {
-    if (static_cast<int32_t>(now_ms - next_ms) < 0) return false;
-    next_ms = now_ms + 5000;
-    const bool is_low = buffering && !capture_memory_ok(free_mb);
-    const bool say = is_low && !low;
-    low = is_low;
-    return say;
+    if (sampled && now_ms - sampled_ms < 5000) return false;
+    sampled = true;
+    sampled_ms = now_ms;
+    if (low) {
+      if (free_mb < 1024) {
+        recovering = false;
+      } else if (!recovering) {
+        recovering = true;
+        recovery_ms = now_ms;
+      } else if (now_ms - recovery_ms >= 30000) {
+        low = false;
+        recovering = false;
+      }
+      return false;
+    }
+    if (!buffering || capture_memory_ok(free_mb)) return false;
+    low = true;
+    return true;
   }
 };
 

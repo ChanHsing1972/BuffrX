@@ -9699,6 +9699,21 @@ void test_buffer_watch() {
   check(buffrx::watchdog_action(false, true, true) == WatchdogAction::stop, "a stopping buffer is not a stalled one");
   check(buffrx::watchdog_action(false, false, false) == WatchdogAction::none, "stopped and staying stopped");
   check(buffrx::watchdog_action(false, false, true) == WatchdogAction::none, "a stale stall count cannot restart a stopped buffer");
+  check(buffrx::watchdog_action(true, true, false, true) == WatchdogAction::stop,
+        "an internal restart still finishes stopping the old output");
+  check(buffrx::watchdog_action(true, true, true, true) == WatchdogAction::stop,
+        "a frozen output already stopping does not initiate a second restart");
+  check(buffrx::watchdog_action(true, false, false, true) == WatchdogAction::start,
+        "the wanted buffer restarts when the old output has stopped");
+  using HookStallAction = buffrx::HookStallAction;
+  check(buffrx::hook_stall_action(true, false, true) == HookStallAction::window_fallback,
+        "a stalled named game hook can release the game and recover on its window");
+  check(buffrx::hook_stall_action(true, false, false) == HookStallAction::stop,
+        "an unidentified fullscreen game cannot be silently replaced by desktop capture");
+  check(buffrx::hook_stall_action(false, true, false) == HookStallAction::release_retiring,
+        "a retiring hook is released while the current capture target is preserved");
+  check(buffrx::hook_stall_action(false, false, true) == HookStallAction::none,
+        "a game already captured through WGC uses ordinary output recovery");
 
   check(std::string(buffrx::buffer_state_name(true, true, false)) == "on", "wanted and running reads on");
   check(std::string(buffrx::buffer_state_name(true, false, false)) == "starting", "wanted but no frame yet reads starting");
@@ -10001,8 +10016,17 @@ void test_memory_policy() {
   check(!watch.observe(300, false, 1000), "no warning while the buffer is not running");
   check(watch.observe(300, true, 6000), "a buffer running with memory under the need is said once");
   check(!watch.observe(300, true, 7000) && !watch.observe(300, true, 12000), "the same episode is not said again, and not sooner than 5 s");
-  check(!watch.observe(4000, true, 17000), "memory coming back says nothing");
-  check(watch.observe(200, true, 22000), "a second episode is said again");
+  check(!watch.observe(770, true, 17000) && !watch.observe(740, true, 22000), "oscillation at the refusal threshold does not repeat a warning");
+  check(!watch.observe(4000, true, 27000) && !watch.observe(200, true, 32000), "a brief recovery does not rearm the warning");
+  check(!watch.observe(200, false, 37000) && !watch.observe(200, true, 42000), "stopping and restarting under pressure does not repeat the notice");
+  check(!watch.observe(4000, true, 47000) && !watch.observe(-1, true, 52000) && !watch.observe(200, true, 57000),
+        "an unknown reading is not evidence of sustained recovery");
+  for (uint32_t now = 62000; now <= 92000; now += 5000)
+    check(!watch.observe(1024, true, now), "sustained healthy memory does not warn");
+  check(watch.observe(200, true, 97000), "a new episode after sustained recovery is said again");
+  bx::MemoryWatch long_uptime;
+  check(long_uptime.observe(300, true, UINT32_MAX - 1000), "the first memory sample works after a long uptime");
+  check(!long_uptime.observe(200, true, 4500), "the sample interval works across uptime wraparound");
 }
 
 // ---------------------------------------------------------------- the ring's disk tier (ring_spill.h, ring_store.h)

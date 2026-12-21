@@ -507,6 +507,7 @@ private:
   static constexpr uint32_t kIdleReleaseGraceMs = 15000;
   uint32_t idle_since_ms_ = 0;
   bool game_fallback_ = false;
+  std::set<std::string> stalled_hook_exes_;  // keep hooks that froze off their games for the lifetime of the host
   uint32_t capture_created_ms_ = 0;
   static constexpr uint32_t kGameHookGraceMs = 1500;
   // The GDI device name the live display source resolved to, and when it was last compared with the settings.
