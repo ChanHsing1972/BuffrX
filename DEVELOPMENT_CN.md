@@ -59,6 +59,8 @@
 
 `ffprobe` 和 `ffmpeg` 的独立诊断版位于 `work/toolchain/ffmpeg-cli/ffmpeg-9.0.2-essentials_build/bin/`。VS Code 的项目终端已配置其 PATH 与 `BUFFRX_FFPROBE`，可以直接用 `ffprobe` 检查录屏文件。两个 CLI 只用于开发诊断，应用仍链接 OBS 附带的 FFmpeg 库。
 
+`tools/stability-soak.ps1` 是独立的实际录屏验证，可在固定的模拟游戏画面上记录持续捕获状态、帧率、进程内存、CPU 时间和回放文件完整性。先构建引擎，再用 `work/toolchain.json` 中的 CMake 构建 `buffrx-present-loop` 目标。在仓库根目录运行 `./tools/stability-soak.ps1 -Seconds 1800 -Mode window -Timeline` 可进行 30 分钟的录屏与时间轴测试。加入 `-Freeze` 可注入一次短暂的图形线程停顿，加入 `-MediaLoad` 可同时生成时间轴缩略图和波形并验证查询与剪辑保存仍能完成。样本和录屏保留在 `work/stability-soak/` 中。测试窗口需要可见。
+
 ## 重新安装依赖
 
 仓库锁定 LLVM-MinGW、CMake、Ninja、Rust、OBS 以及 SDK，前端依赖由 npm lockfile 固定。如果在新机器开发，或上游修改了锁定版本，请先安装 Node.js，再执行 `./tools/dev.ps1 setup` 和 `./tools/dev.ps1 build`。详细安装过程见 [DEVELOPMENT.md](DEVELOPMENT.md)。`setup` 会重建暂存的运行库，日常修改无需执行。仅前端 lockfile 变化时执行 `npm ci --prefix ui`。
