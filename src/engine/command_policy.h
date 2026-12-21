@@ -20,6 +20,13 @@
 
 namespace bx {
 
+// Decoding thumbnails and waveform data may hold the media lock for several seconds. Keep these
+// requests on the media worker so they do not delay opening, listing or saving footage.
+inline bool command_is_background_media(const std::string& command) {
+  return command == "clips.thumbnail" || command == "clips.frames" || command == "timeline.thumbs" ||
+         command == "timeline.poster" || command == "timeline.loudness";
+}
+
 inline bool config_change_waits_for_recording(bool rebuilds, bool performance_changed, bool recording) {
   return (rebuilds || performance_changed) && recording;
 }

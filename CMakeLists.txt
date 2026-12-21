@@ -228,6 +228,7 @@ set(BUFFRX_TEST_SOURCES
   tests/audio_source_tests.cpp
   tests/audio_watch_tests.cpp
   tests/audio_auto_tests.cpp
+  src/engine/ui/ui_bridge.cpp
   ${BUFFRX_SHARED_SOURCES}
 )
 add_executable(buffrx-tests tests/engine_tests.cpp ${BUFFRX_TEST_SOURCES})

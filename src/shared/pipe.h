@@ -126,6 +126,7 @@ inline bool pipe_read_frame(HANDLE pipe, std::string& payload) {
 inline bool pipe_overlapped_transfer(HANDLE pipe, void* buffer, DWORD bytes, DWORD* transferred, OVERLAPPED& overlapped,
                                      HANDLE event, DWORD timeout_ms, bool is_write,
                                      const std::atomic<bool>* abort) {
+  if (abort && abort->load()) return false;
   ResetEvent(event);
   overlapped.Offset = 0;
   overlapped.OffsetHigh = 0;
@@ -141,7 +142,8 @@ inline bool pipe_overlapped_transfer(HANDLE pipe, void* buffer, DWORD bytes, DWO
       if (wait == WAIT_TIMEOUT) {
         if (timeout_ms != INFINITE || (abort && abort->load())) {
           CancelIoEx(pipe, &overlapped);
-          WaitForSingleObject(event, 1000);
+          // The operation owns this buffer and OVERLAPPED until cancellation has completed.
+          GetOverlappedResult(pipe, &overlapped, &done, TRUE);
           return false;
         }
         continue;
@@ -216,15 +218,20 @@ public:
   // Called with a command that could not be queued in time, so the client gets an answer instead of
   // its slot being held until the workers catch up.
   using BusyHandler = std::function<void(int client, const std::string& payload)>;
+  // Optional classification for speculative media work that must not occupy the command workers.
+  using BackgroundCommand = std::function<bool(const std::string& payload)>;
 
   ~PipeServer() { stop(); }
 
-  bool start(const std::string& name, FrameHandler on_frame, CloseHandler on_close, BusyHandler on_busy = {}) {
+  bool start(const std::string& name, FrameHandler on_frame, CloseHandler on_close, BusyHandler on_busy = {},
+             BackgroundCommand background_command = {}) {
     if (running_) return false;
     name_ = name;
     on_frame_ = std::move(on_frame);
     on_close_ = std::move(on_close);
     on_busy_ = std::move(on_busy);
+    background_command_ = std::move(background_command);
+    stopping_workers_ = false;
     running_ = true;
     // A fixed pool of slots, each with its own instance and its own thread parked on it. The editor
     // holds a connection for its whole life, so there has to be room for more than one client.
@@ -233,7 +240,8 @@ public:
     // time - a thumbnail, an export, a list of a big library - must not take the slot with it: a
     // slot busy with a slow command is an instance no client can reach, and four slow commands
     // leave the server answering nobody while the engine is perfectly alive.
-    start_workers(kWorkers);
+    start_workers(kWorkers, pending_);
+    if (background_command_) start_workers(1, background_);
     return true;
   }
 
@@ -245,6 +253,9 @@ public:
     {
       std::lock_guard<std::mutex> lock(pending_mutex_);
       stopping_workers_ = true;
+      // Queued thumbnails have no reader after shutdown; finish the ordinary commands already asked for.
+      background_.jobs.clear();
+      background_.bytes = 0;
     }
     pending_ready_.notify_all();
     pending_room_.notify_all();
@@ -261,16 +272,21 @@ public:
     }
     for (auto& client : clients) {
       client->closed = true;
+      client->read_aborted = true;
       // Cancel what the slot's thread is waiting on, so it can see that the server is going. The
       // handle itself belongs to that thread now: closing it here would pull the pipe out from under
       // a connect that is still in flight, which is an access violation, not a shutdown.
+      std::lock_guard<std::mutex> write_lock(client->write_mutex);
+      if (client->pipe == INVALID_HANDLE_VALUE) continue;
       CancelIoEx(client->pipe, &client->connect_ov);
       CancelIoEx(client->pipe, &client->read_ov);
       CancelIoEx(client->pipe, &client->write_ov);
     }
-    // A reader thread detaches itself, so nobody joins one: stopping waits for them to retire
-    // instead. The wait is bounded so a handler that refuses to return cannot hang shutdown.
-    for (int i = 0; i < 200 && active_readers_.load() > 0; ++i) Sleep(25);
+    // Each slot owns its I/O and can be cancelled. Join before destroying the server and its callbacks.
+    for (std::thread& slot : slots_) {
+      if (slot.joinable()) slot.join();
+    }
+    slots_.clear();
   }
 
   // `client` is a connection id, as the frame handler received it. A reply to a client that has gone
@@ -327,8 +343,8 @@ private:
     HANDLE pipe = INVALID_HANDLE_VALUE;
     std::mutex write_mutex;
     std::atomic<bool> closed{false};
-    // Whether this client was dropped for not reading. The slot lives on; the client does not.
-    std::atomic<bool> dropped{false};
+    // Whether a drop or shutdown has cancelled reads on this connection, including future reads.
+    std::atomic<bool> read_aborted{false};
     // Whether a client is on this slot right now. The slot itself exists for as long as the server
     // does; what changes is whether somebody is connected to it.
     std::atomic<bool> connected{false};
@@ -342,10 +358,7 @@ private:
     HANDLE connect_event = INVALID_HANDLE_VALUE;
   };
 
-  // Exactly one thread closes a client's handle: whoever wins the exchange. The reader thread, the
-  // writer and stop() all call this. DisconnectNamedPipe is deliberately not used here: on a pipe
-  // with a write still queued it waits for the client to read the data, which is the very stall this
-  // class exists to avoid. Closing the handle ends the connection just as well.
+  // The slot thread closes its handle when it retires. Closing the handle ends the connection.
   static void close_pipe(Client& client) {
     HANDLE handle = static_cast<HANDLE>(InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&client.pipe),
                                                                   INVALID_HANDLE_VALUE));
@@ -376,7 +389,7 @@ private:
   // that lost its connect would be gone for good, and the pool would shrink by one every time a
   // client went quiet - until no client could connect at all and the server looked dead.
   void drop(Client& client) {
-    if (client.dropped.exchange(true)) return;
+    if (client.read_aborted.exchange(true)) return;
     ++dropped_clients_;
     BX_LOG_WARN("the pipe server dropped a client that would not read");
     client.connected = false;
@@ -397,7 +410,7 @@ private:
     // drops the slot - so a broadcast would take the server's own spare capacity away from it.
     if (!target.connected || target.connection.load() != connection) return;
     std::lock_guard<std::mutex> write_lock(target.write_mutex);
-    if (target.closed || target.connection.load() != connection) return;
+    if (target.closed || !target.connected || target.connection.load() != connection) return;
     if (!pipe_write_frame_overlapped(target.pipe, payload, target.write_ov, target.write_event, kWriteTimeoutMs)) {
       drop(target);
     }
@@ -441,12 +454,8 @@ private:
         std::lock_guard<std::mutex> lock(mutex_);
         clients_[client->id] = client;
       }
-      ++active_readers_;
-      // Detached at once, and nothing joins it: the thread owns its own handle and closes it when it
-      // retires. Keeping the std::thread in the client meant the thread had to detach itself, and a
-      // thread that detaches itself while the thread object is still being assigned is a race - and a
-      // failed detach throws, which on a thread is the end of the process.
-      std::thread([this, client] { slot_loop(client); }).detach();
+      // The server joins its slots on shutdown; the slot still owns and closes its own handles.
+      slots_.emplace_back([this, client] { slot_loop(client); });
     }
   }
 
@@ -470,15 +479,17 @@ private:
         // Under the write lock: a write that failed on the previous connection drops it while holding
         // this lock, and must never land on the connection that replaces it.
         std::lock_guard<std::mutex> write_lock(client->write_mutex);
+        if (client->closed || !running_) break;
         client->connection = next_connection_++;
         client->close_reported = false;
-        client->dropped = false;
+        client->read_aborted = false;
         client->connected = true;
       }
-      while (!client->closed && running_) {
-        if (!pipe_read_frame_overlapped(client->pipe, payload, client->read_ov, client->read_event, &client->closed)) {
+      while (!client->closed && running_ && !client->read_aborted) {
+        if (!pipe_read_frame_overlapped(client->pipe, payload, client->read_ov, client->read_event, &client->read_aborted)) {
           break;
         }
+        if (client->read_aborted) break;
         if (payload.empty()) continue;
         // The command goes to a worker; the slot keeps reading. A command that throws must not take
         // the engine with it: the tick, the watchdog and the hotkeys all keep working, and the
@@ -507,7 +518,6 @@ private:
       close_events(*client);
     }
     report_close(*client);
-    --active_readers_;
   }
 
   // Queues a command for a worker. A client that sends faster than the workers answer waits here once
@@ -516,11 +526,14 @@ private:
   // flooding client would hold all four slots and every other client would get no answer at all: a
   // command that still has no room is refused through the busy handler instead.
   void hand_to_worker(int client, const std::string& payload) {
+    bool background = false;
+    if (background_command_) guarded("a background command classifier", [&] { background = background_command_(payload); });
+    PendingQueue& queue = background ? background_ : pending_;
     {
       std::unique_lock<std::mutex> lock(pending_mutex_);
       const bool room = pending_room_.wait_for(lock, std::chrono::seconds(2), [&] {
         return stopping_workers_ ||
-               (pending_.size() < kMaxPendingCommands && pending_bytes_ + payload.size() <= kMaxPendingBytes);
+               (queue.jobs.size() < queue.max_commands && queue.bytes + payload.size() <= queue.max_bytes);
       });
       // Shutting down: the pipe this answer would go to is closing.
       if (stopping_workers_) return;
@@ -529,35 +542,41 @@ private:
         if (on_busy_) guarded("the pipe's busy handler", [&] { on_busy_(client, payload); });
         return;
       }
-      pending_bytes_ += payload.size();
-      pending_.push_back({client, payload});
+      queue.bytes += payload.size();
+      queue.jobs.push_back({client, payload});
     }
-    pending_ready_.notify_one();
+    pending_ready_.notify_all();
   }
 
   // The worker's loop: take a command, run it, take the next.
-  void worker_loop() {
+  struct PendingQueue {
+    size_t max_commands;
+    size_t max_bytes;
+    size_t bytes = 0;
+    std::deque<std::pair<int, std::string>> jobs;
+  };
+
+  void worker_loop(PendingQueue& queue) {
     for (;;) {
       int client = 0;
       std::string payload;
       {
         std::unique_lock<std::mutex> lock(pending_mutex_);
-        pending_ready_.wait(lock, [&] { return stopping_workers_ || !pending_.empty(); });
-        if (stopping_workers_ && pending_.empty()) return;
-        if (pending_.empty()) continue;
-        client = pending_.front().first;
-        payload = pending_.front().second;
-        pending_bytes_ -= payload.size();
-        pending_.pop_front();
+        pending_ready_.wait(lock, [&] { return stopping_workers_ || !queue.jobs.empty(); });
+        if (queue.jobs.empty()) return;
+        client = queue.jobs.front().first;
+        payload = std::move(queue.jobs.front().second);
+        queue.bytes -= payload.size();
+        queue.jobs.pop_front();
       }
-      pending_room_.notify_one();
+      pending_room_.notify_all();
       if (on_frame_) guarded("a command", [&] { on_frame_(client, payload); });
     }
   }
 
-  void start_workers(int count) {
+  void start_workers(int count, PendingQueue& queue) {
     for (int i = 0; i < count; ++i) {
-      workers_.emplace_back([this] { worker_loop(); });
+      workers_.emplace_back([this, &queue] { worker_loop(queue); });
     }
   }
 
@@ -568,20 +587,17 @@ private:
   // that has just gone, and a new client is told the pipe is busy. No client can land in the
   // window between the two calls, for exactly that reason - the instance is not free yet.
   //
-  // The unread data is discarded before the disconnect, and that is the whole trick. DisconnectNamedPipe
-  // waits until the client has read everything the server wrote - and the client has just gone, so
-  // that wait would never end. A slot stuck in it keeps its instance to itself, and when enough slots
-  // are stuck the server has no instance left that a client can reach: the engine is alive, and it
-  // answers nobody. FlushFileBuffers throws the data away, which is worth nothing now, and the
-  // disconnect returns at once.
+  // DisconnectNamedPipe discards unread data. FlushFileBuffers would wait for an unresponsive client
+  // to read it and could permanently occupy a slot, so disconnect directly under the write lock.
   //
   // The very first wait does NOT disconnect: the instance was created a moment ago and a client
   // may have connected to it already, and disconnecting then would throw that client away.
   bool connect_instance(Client& client, bool first) {
     if (!first) {
-      FlushFileBuffers(client.pipe);
+      std::lock_guard<std::mutex> write_lock(client.write_mutex);
       DisconnectNamedPipe(client.pipe);
     }
+    if (client.closed || !running_) return false;
     if (client.connect_event == INVALID_HANDLE_VALUE) {
       client.connect_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);
       if (client.connect_event == INVALID_HANDLE_VALUE) return false;
@@ -596,9 +612,15 @@ private:
       if (error == ERROR_PIPE_CONNECTED) {
         connected = true;  // a client arrived while the old one was going
       } else if (error == ERROR_IO_PENDING) {
-        WaitForSingleObject(client.connect_event, INFINITE);
+        // A shutdown can race with starting this operation, after its first CancelIoEx call.
+        while (WaitForSingleObject(client.connect_event, kReaderPollMs) == WAIT_TIMEOUT) {
+          if (client.closed || !running_) {
+            CancelIoEx(client.pipe, &client.connect_ov);
+            break;
+          }
+        }
         DWORD transferred = 0;
-        connected = GetOverlappedResult(client.pipe, &client.connect_ov, &transferred, FALSE) ? TRUE : FALSE;
+        connected = GetOverlappedResult(client.pipe, &client.connect_ov, &transferred, TRUE) ? TRUE : FALSE;
       }
     }
     return connected != FALSE;
@@ -608,16 +630,17 @@ private:
   FrameHandler on_frame_;
   CloseHandler on_close_;
   BusyHandler on_busy_;
+  BackgroundCommand background_command_;
   std::atomic<bool> running_{false};
   std::atomic<int> next_client_{1};
   std::atomic<int> next_connection_{1};
   std::atomic<uint64_t> dropped_clients_{0};
-  std::atomic<int> active_readers_{0};
   std::mutex mutex_;
   std::map<int, std::shared_ptr<Client>> clients_;
-  // The commands waiting for a worker.
-  std::deque<std::pair<int, std::string>> pending_;
-  size_t pending_bytes_ = 0;
+  std::vector<std::thread> slots_;
+  // Independently bounded queues leave the ordinary workers available during media generation.
+  PendingQueue pending_{kMaxPendingCommands, kMaxPendingBytes, 0, {}};
+  PendingQueue background_{32, kMaxFrameBytes, 0, {}};
   std::mutex pending_mutex_;
   std::condition_variable pending_ready_;
   std::condition_variable pending_room_;
@@ -626,8 +649,7 @@ private:
   // How many clients can be served at once. The editor holds one connection for its whole life, the
   // interface is in-process, and a probe may want one as well: four is room for all of them.
   static constexpr int kSlots = 4;
-  // How many commands run at once. Two is enough that one slow command (a thumbnail, an export)
-  // does not hold up the rest, and small enough that the engine is not doing the work twice.
+  // Up to two ordinary commands and one speculative media command may run at once.
   static constexpr int kWorkers = 2;
 };
 

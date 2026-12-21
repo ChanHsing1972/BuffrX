@@ -44,6 +44,7 @@
 #include "gpu.h"
 #include "hotkey_enable.h"
 #include "commands.h"
+#include "command_policy.h"
 #include "library.h"
 #include "lock_watch.h"
 #include "log_policy.h"
@@ -995,6 +996,10 @@ int main(int argc, char** argv) {
                       refusal.set("ok", Json(false));
                       refusal.set("error", Json("the engine is busy; try again"));
                       server.send(client, refusal.dump());
+                    }, [](const std::string& payload) {
+                      Json request;
+                      std::string error;
+                      return Json::parse(payload, request, error) && command_is_background_media(request["cmd"].as_string());
                     })) {
     BX_LOG_ERROR("protocol server could not start");
     fatal_notice(i18n::trf("Another copy of BuffrX may already be running.\n\nLook for it in the tray, next to the clock. "

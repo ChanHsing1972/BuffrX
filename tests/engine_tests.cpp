@@ -92,6 +92,7 @@ static std::string source_root() {
 #include "../src/engine/clip_check.h"
 #include "../src/engine/mp4_edit.h"
 #include "../src/engine/command_policy.h"
+#include "../src/engine/ui/ui_bridge.h"
 #include "../src/engine/commands.h"
 #include "../src/engine/game_watch.h"
 #include "../src/engine/hotkey_enable.h"
@@ -3968,6 +3969,88 @@ void test_pipe_server() {
   server.stop();
   draining.join();
   check(server.client_count() == 0, "stopping the server retires every client");
+}
+
+void test_pipe_slots_recover() {
+  std::printf("pipe slot recovery\n");
+  const std::string name = "\\\\.\\pipe\\buffrx-tests-recover-" + std::to_string(GetCurrentProcessId());
+  bx::PipeServer server;
+  std::atomic<int> requests{0};
+  check(server.start(name, [&](int, const std::string&) { ++requests; }, [](int) {}), "the pipe server starts");
+  bx::PipeClient stalled[4];
+  for (auto& client : stalled) check(client.connect(name, 2000), "a non-reading client connects");
+  for (int i = 0; i < 100 && server.client_count() < 4; ++i) Sleep(20);
+  check(server.client_count() == 4, "all slots have a client");
+  const std::string frame(4096, 'x');
+  for (int i = 0; i < 96 && server.dropped_clients() < 4; ++i) server.broadcast(frame);
+  check(server.dropped_clients() == 4, "all non-reading clients are dropped");
+  // Keep their handles open: the server must reclaim its slots even if their processes never close them.
+  bx::PipeClient replacement;
+  const bool connected = replacement.connect(name, 1500);
+  check(connected, "a new client connects while the dropped clients still hold their handles");
+  if (connected) {
+    check(replacement.send("hello"), "the replacement sends a command");
+    for (int i = 0; i < 100 && requests.load() == 0; ++i) Sleep(20);
+    check(requests.load() == 1, "the reclaimed slot serves the replacement client");
+  }
+  for (auto& client : stalled) client.disconnect();
+  replacement.disconnect();
+  server.stop();
+}
+
+void test_timeline_ui_requests() {
+  std::printf("timeline interface requests\n");
+  std::atomic<bool> reading_media{false};
+  std::atomic<bool> release_media{false};
+  std::atomic<bool> listed_timeline{false};
+  bx::ui::UiBridge bridge;
+  bridge.start([&](const std::string& payload) {
+    if (payload.find("\"timeline.thumbs\"") != std::string::npos) {
+      reading_media = true;
+      while (!release_media.load()) Sleep(1);
+    } else if (payload.find("\"timeline.get\"") != std::string::npos) {
+      listed_timeline = true;
+    }
+    return std::string("{\"ok\":true,\"data\":{}}");
+  });
+  bridge.call("timeline.thumbs");
+  for (int i = 0; i < 100 && !reading_media.load(); ++i) Sleep(10);
+  check(reading_media.load(), "thumbnail generation is in progress");
+  bridge.call("timeline.get");
+  for (int i = 0; i < 100 && !listed_timeline.load(); ++i) Sleep(10);
+  check(listed_timeline.load(), "the native timeline listing does not wait for thumbnail generation");
+  release_media = true;
+  bridge.stop();
+}
+
+void test_pipe_media_requests() {
+  std::printf("pipe media requests\n");
+  const std::string name = "\\\\.\\pipe\\buffrx-tests-media-" + std::to_string(GetCurrentProcessId());
+  std::atomic<bool> release_media{false};
+  std::atomic<bool> listed_timeline{false};
+  std::atomic<int> media_started{0};
+  bx::PipeServer server;
+  check(server.start(name, [&](int, const std::string& payload) {
+    if (bx::command_is_background_media(payload)) {
+      ++media_started;
+      while (!release_media.load()) Sleep(1);
+    } else if (payload == "timeline.get") {
+      listed_timeline = true;
+    }
+  }, [](int) {}, {}, bx::command_is_background_media), "the pipe server starts with a media worker");
+  bx::PipeClient client;
+  check(client.connect(name, 2000), "a timeline client connects");
+  check(client.send("timeline.thumbs"), "the client requests thumbnails");
+  check(client.send("timeline.loudness"), "the client requests waveform data");
+  for (int i = 0; i < 100 && media_started.load() == 0; ++i) Sleep(10);
+  check(media_started.load() == 1, "one media generation request runs at a time");
+  check(client.send("timeline.get"), "the client requests its timeline");
+  for (int i = 0; i < 100 && !listed_timeline.load(); ++i) Sleep(10);
+  check(listed_timeline.load(), "thumbnail and waveform requests do not block the timeline listing");
+  release_media = true;
+  for (int i = 0; i < 100 && media_started.load() < 2; ++i) Sleep(10);
+  check(media_started.load() == 2, "the queued media request runs when the worker is free");
+  server.stop();
 }
 
 // A client that sends commands faster than the workers answer them must not be able to grow the
@@ -13389,6 +13472,9 @@ test_card_title();
   g_failures += test_ring_save_parts();
   g_failures += test_save_publish();
   test_pipe_server();
+  test_pipe_slots_recover();
+  test_timeline_ui_requests();
+  test_pipe_media_requests();
   test_pipe_queue_bounded();
   test_pipe_client_leaves();
   test_capture_enum();

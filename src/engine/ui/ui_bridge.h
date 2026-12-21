@@ -66,8 +66,8 @@ private:
   mutable std::mutex mutex_;
   std::condition_variable wake_;
   bool stopping_ = false;
-  // Phase 2.2: a third lane for the media listings and the thumbnails of the cards, so a screenshot list or a card's thumbnail
-  // never waits behind the clips list (which decodes what it can on the lock-free lane). A fourth lane carries the modal
+  // A separate lane for screenshot listings, thumbnails and waveform data, so Timeline actions and media generation
+  // can finish independently. A fourth lane carries the modal
   // dialogs: the folder and file pickers hold until the person answers, so they must not block any command behind them.
   Worker locked_, lock_free_, media_, dialog_;
   Worker update_;
