@@ -31,7 +31,23 @@ class DirListing {
     if (cut == std::string::npos) return -1;
     const Folder& folder = list(path.substr(0, cut));
     const auto found = folder.files.find(lower(path.substr(cut + 1)));
-    return found == folder.files.end() ? -1 : found->second;
+    return found == folder.files.end() ? -1 : found->second.bytes;
+  }
+
+  // Session indexes may contain missing files (the retention transaction can restore them). Existing
+  // files must be ordinary files; do not allow a directory or a reparse point in their place.
+  bool regular_or_missing(const std::string& path) const {
+    const size_t cut = path.find_last_of("/\\");
+    if (cut != std::string::npos) {
+      const Folder& folder = list(path.substr(0, cut));
+      const auto found = folder.files.find(lower(path.substr(cut + 1)));
+      if (found != folder.files.end()) return (found->second.attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+    }
+    const DWORD attributes = GetFileAttributesA(path.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES)
+      return (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == 0;
+    const DWORD error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
   }
 
   // The file test `timeline_playable_chunks` and `timeline_save_view` take: `DirListing()` is one listing per folder for one call.
@@ -41,8 +57,12 @@ class DirListing {
   size_t listings() const { return folders_.size(); }
 
  private:
+  struct File {
+    int64_t bytes;
+    DWORD attributes;
+  };
   struct Folder {
-    std::unordered_map<std::string, int64_t> files;  // lower-case name -> size
+    std::unordered_map<std::string, File> files;
   };
 
   static bool present(const std::string& path) { return GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
@@ -67,7 +87,7 @@ class DirListing {
                                      FIND_FIRST_EX_LARGE_FETCH);
     if (handle != INVALID_HANDLE_VALUE) {
       do {
-        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) folder.files.emplace(lower(entry.cFileName), (static_cast<int64_t>(entry.nFileSizeHigh) << 32) | entry.nFileSizeLow);
+        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) folder.files.emplace(lower(entry.cFileName), File{(static_cast<int64_t>(entry.nFileSizeHigh) << 32) | entry.nFileSizeLow, entry.dwFileAttributes});
       } while (FindNextFileA(handle, &entry));
       FindClose(handle);
     }

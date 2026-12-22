@@ -146,6 +146,17 @@ bool same_file(const std::string& a, const std::string& b) {
   return true;
 }
 
+// The splitter writes all chunks immediately under the session's media directory. Enforce that shape
+// before any reader probes a file, and use the directory's existing listing to reject reparse points.
+bool session_chunk_path(const std::string& file, const std::string& media, const DirListing& listing) {
+  const size_t separator = file.find_last_of("/\\");
+  if (separator == std::string::npos || !same_file(file.substr(0, separator), media)) return false;
+  const std::string name = file.substr(separator + 1);
+  if (name.empty() || name.back() == ' ' || name.back() == '.' || name.find(':') != std::string::npos ||
+      std::any_of(name.begin(), name.end(), [](unsigned char c) { return c < 32; })) return false;
+  return listing.regular_or_missing(file);
+}
+
 // When the file was last written, in milliseconds since the epoch, or 0 when it cannot be read. A crashed
 // writer's last byte is the moment its footage ended, and only the file remembers it.
 int64_t last_write_ms(const std::string& path) {
@@ -376,7 +387,8 @@ bool write_index(const SessionEntry& entry, std::string& error) {
 bool write_markers(const SessionEntry& entry, std::string& error) {
   Json json = Json::object();
   json.set("markers", markers_to_json(entry.markers));
-  if (!write_text(session_markers_path(entry.id), json.dump())) {
+  if (!session_id_is_safe(entry.id) || !path_inside(session_markers_path(entry.id), root_now()) ||
+      !write_text(session_markers_path(entry.id), json.dump())) {
     error = "could not write the session markers";
     BX_LOG_WARN("session marker write failed for %s", entry.id.c_str());
     return false;
@@ -538,6 +550,11 @@ bool session_store_begin(const std::string& kind, SessionEntry& out, std::string
 
 bool session_store_append_chunk(SessionEntry& entry, const SessionChunk& chunk, std::string& error) {
   std::lock_guard<std::recursive_mutex> lock(g_store_mutex);
+  if (!session_id_is_safe(entry.id) || !path_inside(session_media_dir(entry.id), root_now()) ||
+      !session_chunk_path(chunk.file, session_media_dir(entry.id), DirListing())) {
+    error = "unsafe session chunk path";
+    return false;
+  }
   entry.chunks.push_back(chunk);
   // The size is the file's own, the one the store counts and deletes, not a caller's estimate.
   const int64_t measured = file_size(chunk.file);
@@ -663,7 +680,7 @@ void recover_chunks(SessionEntry& entry) {
   do {
     const std::string name = found.cFileName;
     if (name == "." || name == "..") continue;
-    if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    if (found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
     const std::string lower = [&] {
       std::string out = name;
       for (char& character : out) character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
@@ -775,8 +792,15 @@ bool session_store_load_one(const std::string& id, SessionEntry& out, std::strin
   // If a retention transaction stopped before committing the index, the old index still owns
   // the renamed chunk. Restore it before any sweep can remove the leftover.
   const std::string directory = session_directory(out.id);
+  const std::string media = session_media_dir(out.id);
   const DirListing listing;
-  for (const SessionChunk& chunk : out.chunks) {
+  for (SessionChunk& chunk : out.chunks) {
+    // Early indexes stored only the chunk name. Resolve those names inside this session, never against the process directory.
+    if (chunk.file.find_first_of("/\\:") == std::string::npos) chunk.file = join(media, chunk.file);
+    if (!session_chunk_path(chunk.file, media, listing)) {
+      error = "the session index contains an unsafe chunk path";
+      return false;
+    }
     const std::string expired = chunk.file + ".expired";
     if (!listing.exists(chunk.file) && listing.exists(expired) &&
         path_inside(expired, directory) && path_inside(chunk.file, directory)) {

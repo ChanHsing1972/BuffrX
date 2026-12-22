@@ -4887,6 +4887,11 @@ void test_session_store() {
   check(bx::write_file_atomic(tampered_index, tampered_json.dump()), "a mismatched session index is staged");
   check(!bx::session_store_load_one(session.id, tampered_id_entry, error),
         "a valid id belonging to another session is still refused");
+  SessionEntry outside = session;
+  outside.chunks.push_back({keep_file, 16, 1000, 2000});
+  check(bx::write_file_atomic(tampered_index, bx::session_entry_json(outside).dump()), "an outside chunk is staged in an index");
+  check(!bx::session_store_load_one(session.id, tampered_id_entry, error), "a reader refuses a chunk belonging outside the session");
+  check(!bx::session_store_append_chunk(session, outside.chunks.back(), error), "the writer refuses an outside chunk");
 
   if (FILE* file = std::fopen(tampered_index.c_str(), "wb")) {
     std::fwrite(index_text.bytes.data(), 1, index_text.bytes.size(), file);
@@ -5400,7 +5405,8 @@ void test_timeline_chunks() {
   check(old.chunks.size() == 1 &&
             old.chunks[0].wall_start_ms == 1792310400LL * 1000 + 63000 &&
             old.chunks[0].wall_end_ms == 1792310400LL * 1000 + 83000 &&
-            old.chunks[0].epoch == 0 && old.chunks[0].published,
+            old.chunks[0].epoch == 0 && old.chunks[0].published &&
+            old.chunks[0].file == bx::session_media_dir(legacy.id) + "\\legacy.mkv",
         "an old chunk takes the session's wall clock plus its tick offset and stays playable");
   check(bx::session_visible_chunks(old).size() == 1, "an old chunk is in the visible list");
 
