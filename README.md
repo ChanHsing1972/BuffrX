@@ -1,6 +1,5 @@
 <div align="center">
 
-**English** | [简体中文](README.zh-CN.md)
 
 <img width="1200" height="630" alt="image" src="https://github.com/user-attachments/assets/b1595b67-0dfb-4ed2-9baa-c339d6d74705" />
 
@@ -10,6 +9,8 @@
 
 Save the last minute of your game on one hotkey, then rewind, edit and share it.<br>
 No account. No ads. No watermark. No telemetry.
+
+**English** | [简体中文](README.zh-CN.md)
 
 &nbsp;
 
@@ -31,8 +32,6 @@ No account. No ads. No watermark. No telemetry.
 </a>
 
 &nbsp;
-
- **Status:** in active development. Windows 10 and 11 today. The Timeline is in beta, and Linux is planned.
 
 </div>
 

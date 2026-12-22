@@ -1,7 +1,5 @@
 <div align="center">
 
-[English](README.md) | **简体中文**
-
 <img width="1200" height="630" alt="BuffrX" src="https://github.com/user-attachments/assets/b1595b67-0dfb-4ed2-9baa-c339d6d74705" />
 
 &nbsp;
@@ -10,6 +8,8 @@
 
 按下快捷键便可保存刚刚过去的一分钟游戏画面，随后回看、剪辑并分享。<br>
 无需账户，无广告，无水印，无遥测。
+
+[English](README.md) | **简体中文**
 
 &nbsp;
 
@@ -28,8 +28,6 @@
 </a>
 
 &nbsp;
-
-**项目状态** · 持续开发中。目前支持 Windows 10 和 11。时间轴处于测试阶段，Linux 支持在规划中。
 
 </div>
 
