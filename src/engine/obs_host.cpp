@@ -2607,7 +2607,7 @@ int ObsHost::save_clip(int seconds, std::string& error) {
   request.seconds = seconds;
   request.whole_buffer = seconds >= config_.buffer_seconds;
   request.folder = capture_folder();
-  request.stem = timestamped_stem_now("Replay");
+  request.stem = timestamped_stem_now(request.folder + " Replay");
   request.queued_at = GetTickCount();
   save_queue_.push_back(request);
   return 0;
@@ -2668,6 +2668,10 @@ obs_output_t* ObsHost::create_chunk_output(const std::string& path, obs_encoder_
   // recording the engine did not get to finish would be unreadable. Fragmented, the index is written as it goes.
   const bool mov_family = container == "mp4" || container == "mov";
   if (timeline) {
+    std::string prefix = capture_folder();
+    prefix.erase(std::remove(prefix.begin(), prefix.end(), '%'), prefix.end());
+    const std::string format = prefix + " " + config_.filename_format;
+    obs_data_set_string(settings, "format", format.c_str());
     // Every Timeline segment is joined to the next by a MediaSource in the preview, so it carries its own
     // init and offsets that are not relative to the file. Forced, never the user's own muxer settings:
     // those belong to a saved clip. Half-second fragments let Live read the same encoded stream without
@@ -2728,7 +2732,7 @@ bool ObsHost::start_recording_output(std::string& error) {
   const std::string directory =
       chunked ? session_media_dir(session_.id) : recordings_folder(config_);
   if (!chunked) CreateDirectoryA(directory.c_str(), nullptr);
-  const std::string path = reserve_output_path(directory, timestamped_stem_now("Recording"), std::string(".") + chunk_container());
+  const std::string path = reserve_output_path(directory, timestamped_stem_now(capture_folder() + " Recording"), std::string(".") + chunk_container());
 
   recording_ = create_chunk_output(path, shared ? video_encoder_ : recording_video_encoder_,
                                    shared ? audio_encoders_ : recording_audio_encoders_, &ObsHost::on_recording_stopped, timeline, error);
@@ -2808,7 +2812,7 @@ bool ObsHost::start_shared_manual_recording(std::string& error) {
     // The routing this file is written with, kept for the sidecar a stop writes: a settings change while
     // the file runs must not rename tracks that were already recorded.
     manual_audio_plan_ = audio_plan_;
-    manual_file_ = reserve_output_path(directory, timestamped_stem_now("Recording"), std::string(".") + config_.container);
+    manual_file_ = reserve_output_path(directory, timestamped_stem_now(capture_folder() + " Recording"), std::string(".") + config_.container);
     auto_journal_.start_output(GetTickCount64());
     manual_closed_ = false;
     manual_stop_requested_ms_ = 0;
@@ -2976,7 +2980,9 @@ void ObsHost::poll_timeline(uint32_t now, const TimelineFacts& facts) {
   if (session_open && timeline_game_changed(timeline_game_exe_, facts.game_exe)) {
     std::string session_id, marker_error;
     SessionMarker marker;
-    const std::string label = media_folder_name(facts.game_exe);
+    const std::string target = capture_folder();
+    const std::string label = target == kDisplayFolder || target == kGameFolder
+                                  ? media_folder_name(facts.game_exe) : target;
     if (add_marker("game", label, session_id, marker, marker_error)) {
       BX_LOG_INFO("timeline marker: game changed to %s", facts.game_exe.c_str());
     } else if (marker_error != "no session open") {
@@ -4297,7 +4303,7 @@ bool ObsHost::take_screenshot(const std::string& format, std::string& path_out, 
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   if (lower_folder == "shared with me") folder += " (game)";
   // A second screenshot inside the same second gets " (1)".
-  path_out = reserve_output_path(config_.screenshots_dir + "\\" + folder, timestamped_stem_now("Screenshot"), extension);
+  path_out = reserve_output_path(config_.screenshots_dir + "\\" + folder, timestamped_stem_now(folder + " Screenshot"), extension);
   if (!write_screenshot(source, path_out, jpeg, error)) return false;
   if (on_screenshot_saved) on_screenshot_saved(path_out);
   return true;

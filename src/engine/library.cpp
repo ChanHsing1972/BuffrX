@@ -200,7 +200,11 @@ std::string media_folder_name(const std::string& title) {
     if (space && (collapsed.empty() || collapsed.back() == ' ')) continue;
     collapsed.push_back(space ? ' ' : c);
   }
-  if (collapsed.size() > 100) collapsed.resize(100);
+  if (collapsed.size() > 100) {
+    size_t end = 100;
+    while (end > 0 && (static_cast<unsigned char>(collapsed[end]) & 0xc0) == 0x80) --end;
+    collapsed.resize(end);
+  }
   while (!collapsed.empty() && (collapsed.back() == ' ' || collapsed.back() == '.')) collapsed.pop_back();
   if (collapsed.empty()) return "Unknown";
   static const char* const reserved[] = {"CON",  "PRN",  "AUX",  "NUL",  "COM1", "COM2", "COM3", "COM4",

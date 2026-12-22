@@ -2183,6 +2183,18 @@ void test_library_guards() {
   check(bx::media_folder_name(std::string(150, 'x')).size() == 100, "a long title is cut at 100");
   check(bx::timestamped_stem("Replay", 2026, 10, 9, 7, 5, 3) == "Replay 2026-10-09 07-05-03",
         "the stem is the prefix and a zero-padded local time");
+  check(bx::timestamped_stem("三角洲行动 Replay", 2026, 10, 9, 7, 5, 3) ==
+            "三角洲行动 Replay 2026-10-09 07-05-03", "a replay name starts with its game");
+  std::string long_title;
+  for (int i = 0; i < 40; ++i) long_title += "游";
+  check(bx::media_folder_name(long_title).size() == 99, "a long Chinese game title is cut on a UTF-8 boundary");
+  bx::SessionEntry named_session;
+  named_session.started_ms = 1000;
+  named_session.markers.push_back({1000, "game", "三角洲行动", "1"});
+  named_session.markers.push_back({3000, "game", "原神", "2"});
+  check(bx::session_game_at(named_session, 1000) == "三角洲行动" &&
+            bx::session_game_at(named_session, 3000) == "原神", "a timeline clip takes the game at its starting time");
+
 
   const std::string game_dir = paths.clips_dir + "\\Counter-Strike 2";
   CreateDirectoryA(game_dir.c_str(), nullptr);

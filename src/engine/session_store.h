@@ -59,6 +59,22 @@ struct SessionEntry {
   int64_t bytes() const;    // the finished chunks only
 };
 
+// The game active at the beginning of the exported range, on the session's relative clock.
+inline std::string session_game_at(const SessionEntry& entry, int64_t start_ms) {
+  const SessionMarker* chosen = nullptr;
+  uint32_t chosen_ms = 0;
+  for (const SessionMarker& marker : entry.markers) {
+    if (marker.kind != "game" || marker.label.empty()) continue;
+    const uint32_t at = marker.at_ms - entry.started_ms;
+    if (static_cast<int64_t>(at) <= start_ms && (!chosen || at >= chosen_ms)) {
+      chosen = &marker;
+      chosen_ms = at;
+    }
+  }
+  return chosen ? chosen->label : std::string();
+}
+
+
 // One root per process, set once after the clips directory is resolved.
 void session_store_init(const std::string& sessions_root);
 std::string session_store_root();

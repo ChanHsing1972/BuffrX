@@ -1705,7 +1705,8 @@ bool Protocol::timeline_save(const Json& args, Json& out, std::string& error) {
   }
   const std::string stem = args.has("name") && !args["name"].as_string().empty()
                                ? args["name"].as_string()
-                               : "BuffrX " + session_id.substr(session_id.find(' ') + 1);
+                               : timestamped_stem_now((session_game_at(entry, start_ms).empty() ? "BuffrX" :
+                                     media_folder_name(session_game_at(entry, start_ms))) + std::string(" Timeline"));
   // The join writes beside the clip under a name the library never lists (`list_directory` drops any
   // name holding `.part`), and the clip takes its own name only once the whole file has verified: a
   // half-made copy is never visible, and a failed save never reaches the name the library would show.
@@ -3634,7 +3635,8 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
     }
     const std::string extension = dot == std::string::npos ? "." + container : first.substr(dot);
     const std::string stem = args.has("name") && !args["name"].as_string().empty() ? args["name"].as_string()
-                                                                                    : "BuffrX " + id.substr(id.find(' ') + 1);
+                                                                                    : timestamped_stem_now((session_game_at(entry, start_ms).empty() ? "BuffrX" :
+                                     media_folder_name(session_game_at(entry, start_ms))) + std::string(" Timeline"));
     // What the output's sound can honestly be is decided from the chunks this export will really join, each
     // read with its own audio stream count - never the output's - and before a copy or an encode starts. A
     // chunk holding a full mix joined with one holding only independent tracks cannot be described by any
