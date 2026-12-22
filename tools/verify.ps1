@@ -24,7 +24,7 @@ Push-Location $root
 try {
   if ($Area -eq 'Docs' -or $Area -eq 'All') {
     # These are the public onboarding documents, not ignored internal notes.
-    $documents = @('README.md', 'CONTRIBUTING.md', 'DEVELOPMENT.md', 'DEVELOPMENT_LINUX.md', 'CONTRIBUTOR_AGENT.md', 'docs/protocol.md')
+    $documents = @('README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'DEVELOPMENT.md', 'DEVELOPMENT_LINUX.md', 'CONTRIBUTOR_AGENT.md', 'docs/protocol.md')
     foreach ($document in $documents) {
       if (-not (Test-Path -LiteralPath $document)) { throw "Missing document: $document" }
       $content = Get-Content -LiteralPath $document -Raw

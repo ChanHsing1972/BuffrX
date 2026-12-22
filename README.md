@@ -1,5 +1,7 @@
 <div align="center">
 
+**English** | [简体中文](README.zh-CN.md)
+
 <img width="1200" height="630" alt="image" src="https://github.com/user-attachments/assets/b1595b67-0dfb-4ed2-9baa-c339d6d74705" />
 
 &nbsp;
@@ -11,12 +13,12 @@ No account. No ads. No watermark. No telemetry.
 
 &nbsp;
 
-[![Download for Windows](https://img.shields.io/badge/Download-for%20Windows-ff6b2c?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/bulhaa1/BuffrX/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download-for%20Windows-ff6b2c?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/ChanHsing1972/BuffrX/releases/latest)
 [![Try the demo](https://img.shields.io/badge/Try-the%20demo-1c1e21?style=for-the-badge)](https://bulhaa1.github.io/BuffrX/)
 [![Website](https://img.shields.io/badge/buffrx.app-website-1c1e21?style=for-the-badge)](https://buffrx.app)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/73Js632Ba)
 
-![Release](https://img.shields.io/github/v/release/bulhaa1/BuffrX?style=flat-square&color=ff6a1a)
+![Release](https://img.shields.io/github/v/release/ChanHsing1972/BuffrX?style=flat-square&color=ff6a1a)
 ![License](https://img.shields.io/badge/license-GPL--2.0--or--later-blue?style=flat-square)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square)
 ![Free](https://img.shields.io/badge/price-free%20forever-ff6a1a?style=flat-square)
@@ -34,6 +36,8 @@ No account. No ads. No watermark. No telemetry.
 
 </div>
 
+This is an independently maintained Chinese-localized fork of [BuffrX](https://github.com/bulhaa1/BuffrX), with a focus on recording stability, Windows desktop behavior and performance. The download links point to this fork. See the [bilingual changelog](CHANGELOG.md) for maintenance updates. The original project’s demo, website and community links are retained.
+
 BuffrX is a free alternative to NVIDIA ShadowPlay, AMD ReLive, Xbox Game Bar, Steam Game Recording and the OBS replay buffer that works
 on NVIDIA, AMD and Intel graphics. [What is BuffrX?](https://buffrx.app/about/) ·
 [Compare the apps](https://buffrx.app/alternatives/) · [How-to guides](https://buffrx.app/how-to/)
@@ -47,7 +51,7 @@ on NVIDIA, AMD and Intel graphics. [What is BuffrX?](https://buffrx.app/about/) 
 
 | 1. Download | 2. Run it | 3. Press `Alt+1` |
 | :---: | :---: | :---: |
-| **[BuffrX-Setup.exe](https://github.com/bulhaa1/BuffrX/releases/latest)**<br><sub>from the latest release</sub> | **Install and start**<br><sub>no account, nothing to set up</sub> | **In any game**<br><sub>your last minute is saved</sub> |
+| **[BuffrX-Setup.exe](https://github.com/ChanHsing1972/BuffrX/releases/latest)**<br><sub>from the latest release</sub> | **Install and start**<br><sub>no account, nothing to set up</sub> | **In any game**<br><sub>your last minute is saved</sub> |
 
 </div>
 
@@ -165,9 +169,9 @@ Everything stays on your PC until you press **Share**. There is no BuffrX server
 - **Timeline (beta).** Records your game continuously for up to 2 hours. Scrub back, pick a moment,
   save it.
 - **Auto-detects your game.** Start a fullscreen game and BuffrX switches to it, then back to your
-  screen when you quit. Clips are filed per game.
+  screen when you quit. Clips are filed and named per game when the capture target is known.
 - **Any GPU, any codec.** NVIDIA, AMD or Intel. H.264, HEVC and AV1. No AV1 card? It uses H.264.
-- **Keeps up on its own.** If your GPU cannot encode every frame, BuffrX adjusts so no frames are lost.
+- **Keeps up on its own.** If your GPU cannot encode every frame, BuffrX adjusts encoding settings to reduce frame loss.
 - **Your sound, your mix.** Desktop and microphone each get their own track, volume and mute. Turn on per-app capture and individual apps (the game, chat, music) land on separate tracks.
 
 ### Edit and share
@@ -223,27 +227,27 @@ Every change to BuffrX has to pass all five.
 | :--- | :--- | :--- | :--- | :--- |
 | Nothing to sign up for. | No analytics code at all. | Stored on your disk, filed by game. | Recording and editing never need the internet. | Sharing goes from your PC to theirs, encrypted. |
 
-The daily update check can download the installer from this repository's own release. Nothing listens
+The daily update check looks for releases from this fork. Automatic installation is disabled in the standard build. Nothing listens
 for connections except the sharing helper, and only while a BuffrX link you made is live.
 
 <a id="install"></a>
 <h2><img src="assets/readme/h-install.png" alt="Install" width="100%"></h2>
 
-1. Open the [latest release](https://github.com/bulhaa1/BuffrX/releases/latest) and download
+1. Open the [latest release](https://github.com/ChanHsing1972/BuffrX/releases/latest) and download
    **`BuffrX-Setup.exe`**. A portable zip is there too.
 2. Run it.
 3. Press `Alt+1` in a game.
 
 > **"Windows protected your PC"?** Early releases may not be code-signed yet, so SmartScreen can show
-> that notice for any new app. Choose **More info**, then **Run anyway**. The source is public, so you
-> can read exactly what it does.
+> that notice. Download from this repository’s Releases and verify the provided SHA-256 checksum.
+> After verifying the source of the installer, choose **More info**, then **Run anyway**.
 
 | Requirement | |
 | :--- | :--- |
 | **OS** | Windows 10 or later, 64-bit |
 | **Processor** | Any 64-bit x86 processor |
-| **Memory** | 512 MB RAM |
-| **Graphics** | Any GPU |
+| **Memory** | The upstream minimum is 512 MB RAM. Actual usage depends on the game and capture settings. |
+| **Graphics** | A Windows-compatible GPU with the appropriate encoder |
 | **Storage** | About 80 MB, plus your clips |
 
 <a id="faq"></a>
@@ -256,7 +260,7 @@ There is none. It is open source (GPL), with no account, no trial and no paid ti
 
 <details>
 <summary><b>Will it cost me frames in my game?</b></summary>
-It is built to stay out of the way: one process, your GPU's hardware encoder, and a buffer that does no GPU work when it is off. For an even smaller impact turn on Performance mode. No frame-rate number is published until it has been measured properly on real hardware.
+It is built to stay out of the way: one process, your GPU's hardware encoder, and a buffer that does no GPU work when it is off. For an even smaller impact turn on Performance mode. Frame-rate impact depends on the game and hardware and needs to be measured in that environment.
 </details>
 
 <details>
@@ -276,6 +280,8 @@ No. No accounts, no telemetry, no analytics, no crash reporting.
 
 <a id="roadmap"></a>
 <h2><img src="assets/readme/h-roadmap.png" alt="Roadmap" width="100%"></h2>
+
+The original project’s feature roadmap is provided for reference.
 
 | Shipped | Next | Later (ideas, not promises) |
 | :--- | :--- | :--- |
@@ -300,7 +306,7 @@ in-process (capture, audio, encoders, the replay ring, recording, the Timeline),
 sharing and the panel, drawn with Dear ImGui. The editor, clip preview and Timeline preview run in a
 separate WebView2 process that exists only while one is open.
 
-Follow the [development guide](DEVELOPMENT.md) for setup, checks, and running the app.
+Follow the [Chinese Windows development guide](DEVELOPMENT_CN.md) or the [original development guide](DEVELOPMENT.md) for setup, checks, and running the app.
 Choose documentation, editor, or native logic first; you only need the full Windows
 build for changes that exercise the app. The minimal native test setup needs no OBS
 download or GPU. Build tools live in `work/`; no Visual Studio is required.
@@ -330,7 +336,7 @@ I'd love to hear what you'd like to see.
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
 - Ask a question or find an answer in [Q&A](https://github.com/bulhaa1/BuffrX/discussions/categories/q-a).
-- Report reproducible bugs in [Issues](https://github.com/bulhaa1/BuffrX/issues).
+- Report reproducible bugs in the [fork’s Issues](https://github.com/ChanHsing1972/BuffrX/issues) or discuss upstream behavior in the [original project](https://github.com/bulhaa1/BuffrX/issues).
 - Build and check your change with the [development guide](DEVELOPMENT.md).
 - Help with the native Linux port using the [Linux guide](DEVELOPMENT_LINUX.md).
 - Using an agent? Point it to [CONTRIBUTOR_AGENT.md](CONTRIBUTOR_AGENT.md).
