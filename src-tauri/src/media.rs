@@ -271,7 +271,8 @@ pub fn serve(data_root: &Path, request: &tauri::http::Request<Vec<u8>>) -> tauri
                     .body(Vec::new())
                     .unwrap()
             }
-            None if size > PIECE => (0, PIECE - 1, true),
+            None if size > PIECE && !content_type(&path).starts_with("image/") => (0, PIECE - 1, true),
+            None if size > PIECE * 8 => return respond(413),
             None => (0, size.saturating_sub(1), false),
         }
     };
