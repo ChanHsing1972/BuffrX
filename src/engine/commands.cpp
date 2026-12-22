@@ -3133,8 +3133,9 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
     }
     SessionEntry entry;
     if (!load_timeline_entry(id, entry, error, "opens this way")) return Json::object();
+    const DirListing files;
     for (const SessionChunk& chunk : entry.chunks) {
-      if (chunk.published && GetFileAttributesA(chunk.file.c_str()) == INVALID_FILE_ATTRIBUTES) {
+      if (chunk.published && !files.exists(chunk.file)) {
         error = "a timeline chunk is no longer on disk: " + chunk.file;
         return Json::object();
       }
@@ -3237,11 +3238,12 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
     // Its parent is the session's own folder, which exists: one level, never a tree invented somewhere else.
     if (!plan.empty()) CreateDirectoryA(directory.c_str(), nullptr);
     size_t made = 0;
+    const uint64_t began = GetTickCount64();
     Json list = Json::array();
     for (const TimelineThumb& thumb : plan) {
       const std::string file = directory + "\\" + thumb.name;
       bool ready = on_disk(file);  // the picture is the cache: a repeat costs this stat and nothing else
-      if (!ready && made < kTimelineThumbsDecoded) {
+      if (!ready && made < kTimelineThumbsDecoded && GetTickCount64() - began < 3000) {
         ++made;
         const std::string& source = entry.chunks[thumb.chunk_index].file;
         // The engine's own container check before any decoder sees the file, as the library does: a chunk
@@ -3250,7 +3252,8 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
         if (check_clip_file(source).has_video_track) {
           std::string make_error;
           media_thumbnail(source, file, kTimelineThumbWidth, static_cast<double>(thumb.offset_ms) / 1000.0,
-                          make_error);
+                          make_error, true);
+          if (!make_error.empty()) made = kTimelineThumbsDecoded;
           ready = on_disk(file);
         }
       }
@@ -3299,6 +3302,7 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
     const std::string directory = session_thumbs_dir(entry.id);
     if (!playable.empty()) CreateDirectoryA(directory.c_str(), nullptr);
     size_t made = 0, pending = 0;
+    const uint64_t began = GetTickCount64();
     Json list = Json::array();
     std::vector<int64_t> starts;
     starts.reserve(playable.size());
@@ -3311,23 +3315,27 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
       bool have = false;
       if (on_disk(cache)) {
         std::ifstream in(cache, std::ios::binary);
-        levels.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        char bytes[601];
+        in.read(bytes, sizeof(bytes));
+        if (in.gcount() <= 600) levels.assign(bytes, bytes + in.gcount());
         have = !levels.empty();
         // An empty cache is what a full disk or a crash left: read again rather than trusted for ever.
         if (!have) DeleteFileA(cache.c_str());
       }
-      if (!have && made < kTimelineLoudnessPerCall) {
+      if (!have && made < kTimelineLoudnessPerCall && GetTickCount64() - began < 3000) {
         ++made;
         if (check_clip_file(chunk.file).has_video_track) {
           std::vector<float> rms;
           std::string read_error;
-          if (media_loudness(chunk.file, rms, read_error)) {
+          if (media_loudness(chunk.file, rms, read_error, true)) {
             levels = timeline_loudness_bytes(rms);
             // Whole or not at all: a reader never meets half a file, and a failed write is just not cached.
             if (!write_file_atomic(cache, std::string(levels.begin(), levels.end()))) {
               BX_LOG_WARN("the loudness of %s could not be cached", chunk.file.c_str());
             }
             have = !levels.empty();
+          } else if (!read_error.empty()) {
+            made = kTimelineLoudnessPerCall;
           }
         }
       }

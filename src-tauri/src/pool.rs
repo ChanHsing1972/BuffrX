@@ -3,17 +3,17 @@
 
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
-type Job = Box<dyn FnOnce() + Send + 'static>;
+type Job = Box<dyn FnOnce(bool) + Send + 'static>;
 
 /// Four workers: enough that a seek and a thumbnail do not wait on each other, few enough that a scrub never starts a crowd.
 const WORKERS: usize = 4;
 
-static SENDER: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+static SENDER: OnceLock<mpsc::SyncSender<Job>> = OnceLock::new();
 
-/// Runs `job` on one of the pool's workers, in the order the requests arrived.
-pub fn run(job: impl FnOnce() + Send + 'static) {
+/// Runs `job` on one of the pool's workers, in arrival order, or rejects it immediately when the queue is full.
+pub fn run(job: impl FnOnce(bool) + Send + 'static) {
     let sender = SENDER.get_or_init(|| {
-        let (sender, receiver) = mpsc::channel::<Job>();
+        let (sender, receiver) = mpsc::sync_channel::<Job>(32);
         let receiver = Arc::new(Mutex::new(receiver));
         for _ in 0..WORKERS {
             let receiver = receiver.clone();
@@ -24,14 +24,15 @@ pub fn run(job: impl FnOnce() + Send + 'static) {
                     Err(_) => break,
                 };
                 match next {
-                    Ok(job) => job(),
+                    Ok(job) => job(true),
                     Err(_) => break,
                 }
             });
         }
-        Mutex::new(sender)
+        sender
     });
-    if let Ok(sender) = sender.lock() {
-        let _ = sender.send(Box::new(job));
+    match sender.try_send(Box::new(job)) {
+        Ok(()) => {},
+        Err(mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job)) => job(false),
     }
 }

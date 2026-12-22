@@ -148,7 +148,9 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
       if (stopped()) return
       if (source.session !== id) throw new Error(t('The requested Timeline session is no longer available.'))
       const plan = timelineEditorChunks(source.chunks)
-      const existing = sessionSources.current.get(id)
+      const first = sessionSources.current.get(id)
+      const existing = first && known.current.has(first.toLowerCase()) ? first
+        : plan.chunks.find((chunk) => known.current.has(chunk.file.toLowerCase()))?.file
       if (existing && loadedSessions.current.has(id)) {
         setFocusClip((old) => ({ id: existing.toLowerCase(), serial: (old?.serial ?? 0) + 1 }))
         return

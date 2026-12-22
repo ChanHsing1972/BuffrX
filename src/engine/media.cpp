@@ -431,8 +431,8 @@ bool decode_frame_bgra(const std::string& path, double at_seconds, int box, std:
 }  // namespace
 
 bool media_thumbnail(const std::string& path, const std::string& output_path, int width, double at_seconds,
-                     std::string& error) {
-  const MediaLock lock(kInteractiveWait);
+                     std::string& error, bool background) {
+  const MediaLock lock(background ? std::chrono::seconds(1) : kInteractiveWait);
   if (!lock.owned()) {
     error = kMediaBusy;
     return false;
@@ -444,9 +444,9 @@ bool media_thumbnail(const std::string& path, const std::string& output_path, in
   return encode_image_wic(pixels.data(), out_width, out_height, output_path, true, error);
 }
 
-bool media_loudness(const std::string& path, std::vector<float>& rms_per_second, std::string& error) {
+bool media_loudness(const std::string& path, std::vector<float>& rms_per_second, std::string& error, bool background) {
   rms_per_second.clear();
-  const MediaLock lock(kInteractiveWait);
+  const MediaLock lock(background ? std::chrono::seconds(1) : kInteractiveWait);
   if (!lock.owned()) {
     error = kMediaBusy;
     return false;

@@ -62,11 +62,20 @@ fn with_media_schemes<R: tauri::Runtime>(
     builder
         .register_asynchronous_uri_scheme_protocol("media", move |_ctx, request, responder| {
             let root = media_root.clone();
-            pool::run(move || responder.respond(media::serve(&root, &request)));
+            pool::run(move |accepted| {
+                let response = if accepted { media::serve(&root, &request) } else {
+                    tauri::http::Response::builder().status(503).body(Vec::new()).unwrap()
+                };
+                responder.respond(response);
+            });
         })
         .register_asynchronous_uri_scheme_protocol("thumbnails", move |_ctx, request, responder| {
             let root = thumbnail_root.clone();
-            pool::run(move || {
+            pool::run(move |accepted| {
+                if !accepted {
+                    responder.respond(tauri::http::Response::builder().status(503).body(Vec::new()).unwrap());
+                    return;
+                }
                 let name = media::percent_decode(request.uri().path().trim_start_matches('/'));
                 let body = resolve_thumbnail(&root, &name).and_then(|p| fs::read(p).ok());
                 let response = match body {

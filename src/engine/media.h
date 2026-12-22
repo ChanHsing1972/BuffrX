@@ -68,11 +68,11 @@ bool trim_range(double duration_seconds, double requested_start, double requeste
 
 // Writes a small JPEG for the library grid: one frame decoded at `at_seconds`, scaled, WIC-encoded.
 bool media_thumbnail(const std::string& path, const std::string& output_path, int width, double at_seconds,
-                     std::string& error);
+                     std::string& error, bool background = false);
 
 // The loudness of a file's sound, one linear RMS value (0..1) per second from its start: the loudest audio track
 // wins each second. Empty with no error when the file has no audio. Decodes audio only, on one thread.
-bool media_loudness(const std::string& path, std::vector<float>& rms_per_second, std::string& error);
+bool media_loudness(const std::string& path, std::vector<float>& rms_per_second, std::string& error, bool background = false);
 
 // An image (or a video's first frame) as BGRA, fitted inside a `box`-pixel square and never upscaled:
 // what the interface draws for thumbnails and the screenshot preview.
