@@ -67,7 +67,8 @@ struct EngineStats {
   bool recording = false;
   bool recording_pending = false;  // a record click is waiting for the capture source's first frame
   bool capture_ready = false;
-  double capture_fps = 0.0;
+  double capture_fps = 0.0;  // replay output frame rate
+  double render_fps = 0.0;   // canvas frames, including duplicated input frames
   double encoder_fps = 0.0;
   uint64_t total_frames = 0;
   uint64_t total_bytes = 0;  // everything the replay output has taken since it started (video and audio)
@@ -1117,9 +1118,13 @@ private:
 
   // Stats sampling.
   uint64_t last_tick_frames_ = 0;
+  uint64_t last_render_frames_ = 0;
+  uint64_t last_encoder_frames_ = 0;
   uint32_t last_tick_time_ = 0;
   int stall_ticks_ = 0;
   double capture_fps_ = 0.0;
+  double render_fps_ = 0.0;
+  double encoder_fps_ = 0.0;
   std::atomic<uint64_t> saved_clips_{0};
   std::string last_error_;
 

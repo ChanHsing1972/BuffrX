@@ -2554,6 +2554,7 @@ obs_source_t* ObsHost::delivering_source() const {
 
 bool ObsHost::start_buffer(std::string& error) {
   buffer_intent_ = true;
+  libobs_set_capture_wanted(true);
   // Asleep there are no outputs: they are built again here, before they are looked for.
   if (!wake_from_deep_idle(error)) return false;
   if (!replay_) {
@@ -5101,17 +5102,20 @@ void ObsHost::tick() {
   }
 
   const uint32_t now = GetTickCount();
-  if (replay_) {
-    const uint64_t frames = obs_output_get_total_frames(replay_);
-    if (last_tick_time_ != 0) {
-      const uint32_t elapsed = now - last_tick_time_;
-      if (elapsed > 0 && frames >= last_tick_frames_) {
-        capture_fps_ = static_cast<double>(frames - last_tick_frames_) * 1000.0 / static_cast<double>(elapsed);
-      }
-    }
-    last_tick_frames_ = frames;
-    last_tick_time_ = now;
-  }
+  const uint64_t frames = replay_ ? obs_output_get_total_frames(replay_) : 0;
+  const uint64_t rendered = obs_get_total_frames();
+  const uint64_t encoded = video_encoder_ ? obs_encoder_get_encoded_frames(video_encoder_) : 0;
+  const uint32_t elapsed = last_tick_time_ ? now - last_tick_time_ : 0;
+  const auto rate = [elapsed](uint64_t current, uint64_t previous) {
+    return elapsed && current >= previous ? static_cast<double>(current - previous) * 1000.0 / elapsed : 0.0;
+  };
+  capture_fps_ = buffer_active_ ? rate(frames, last_tick_frames_) : 0.0;
+  render_fps_ = rate(rendered, last_render_frames_);
+  encoder_fps_ = video_encoder_ && obs_encoder_active(video_encoder_) ? rate(encoded, last_encoder_frames_) : 0.0;
+  last_tick_frames_ = frames;
+  last_render_frames_ = rendered;
+  last_encoder_frames_ = encoded;
+  last_tick_time_ = now;
   // What the crash handler reads to decide whether BuffrX comes back by itself: it may not take the engine lock.
   libobs_set_capture_wanted(capture_wanted() || timeline_writer_.load());
   if (!deep_idle_) {  // asleep there is no encoder, no tap and no ring to look at
@@ -5178,7 +5182,8 @@ EngineStats ObsHost::stats() const {
   stats.recording_pending = recording_pending_;
   stats.capture_ready = capture_source_ready();
   stats.capture_fps = capture_fps_;
-  stats.encoder_fps = capture_fps_;
+  stats.encoder_fps = encoder_fps_;
+  stats.render_fps = render_fps_;
   stats.capture_mode = capture_mode_now();
   // The name a person reads ("Counter-Strike 2", "Display Capture"): the same one the clip's folder gets.
   stats.capture_target = capture_folder();

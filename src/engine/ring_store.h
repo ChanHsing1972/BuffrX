@@ -85,14 +85,21 @@ public:
     ceiling_bytes_ = ceiling_bytes;
     normal_ceiling_bytes_ = ceiling_bytes;
     normal_start_bytes_ = 0;
+    memory_budget_bytes_ = 0;
   }
 
   // Reduce the live RAM ceiling under system memory pressure without rebuilding the encoder.
   // Incoming packets evict old footage if the disk cannot keep up.
   void memory_budget(int64_t bytes) {
     std::lock_guard<std::mutex> lock(mutex_);
-    ceiling_bytes_ = bytes > 0 ? (normal_ceiling_bytes_ > 0 ? std::min(normal_ceiling_bytes_, bytes) : bytes)
-                               : normal_ceiling_bytes_;
+    const int64_t target = bytes > 0 ? (normal_ceiling_bytes_ > 0 ? std::min(normal_ceiling_bytes_, bytes) : bytes)
+                                     : normal_ceiling_bytes_;
+    // Give a healthy disk tier one sampling interval to drain existing RAM. Abruptly moving the hard
+    // ceiling below what is already held would abandon the disk tier before its worker can spill.
+    const bool draining = bytes > 0 && bytes != memory_budget_bytes_ && index_.disk_enabled() &&
+                          !index_.stalled() && index_.ram_bytes() > target;
+    if (!draining) ceiling_bytes_ = target;
+    memory_budget_bytes_ = bytes;
     if (writer_) {
       start_bytes_ = bytes > 0 ? std::min(normal_start_bytes_, bytes / 2) : normal_start_bytes_;
       due_ = index_.spill_due(start_bytes_);
@@ -630,6 +637,7 @@ private:
   int64_t max_time_us_ = 0;
   int64_t ceiling_bytes_ = 0;
   int64_t normal_ceiling_bytes_ = 0;
+  int64_t memory_budget_bytes_ = 0;
   int64_t start_bytes_ = 0;
   int64_t normal_start_bytes_ = 0;
   uint64_t total_bytes_ = 0;

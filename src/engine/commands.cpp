@@ -749,6 +749,7 @@ Json Protocol::status_json() {
   Json samples = Json::object();
   samples.set("capture_fps", Json(stats.capture_fps));
   samples.set("encoder_fps", Json(stats.encoder_fps));
+  samples.set("render_fps", Json(stats.render_fps));
   samples.set("total_frames", Json(stats.total_frames));
   samples.set("total_bytes", Json(static_cast<int64_t>(stats.total_bytes)));
   samples.set("dropped", Json(stats.dropped_frames));
