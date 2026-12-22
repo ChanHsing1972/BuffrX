@@ -4379,12 +4379,18 @@ bool ObsHost::take_screenshot(const std::string& format, std::string& path_out, 
 
 void ObsHost::process_save_queue() {
   if (save_in_flight_) {
-    // The buffer went down under a save and never answered: waiting out the full timeout would refuse every
-    // clip for a minute, including the ones after the buffer is started again. A salvage that was started
-    // without a packet is the exception: its buffer is stopped on purpose while the ring writes itself out,
-    // and a long ring takes longer than five seconds to write.
-    const uint32_t down_limit_ms = in_flight_.now ? kSaveTimeoutMs : 5000;
-    if ((!replay_ || (!obs_output_active(replay_) && !ring_kept_for_salvage_)) && GetTickCount() - in_flight_since_ > down_limit_ms) {
+    // A request waiting for its first packet can disappear when a buffer stops. A mux already
+    // writing still owes this request its verdict and may outlive the stopped buffer.
+    if ((!replay_ || (!obs_output_active(replay_) && !ring_kept_for_salvage_)) && GetTickCount() - in_flight_since_ > 5000) {
+      if (replay_) {
+        calldata_t state{};
+        bool pending = false;
+        proc_handler_t* handler = obs_output_get_proc_handler(replay_);
+        const bool known = handler && proc_handler_call(handler, "save_pending", &state);
+        if (known) calldata_get_bool(&state, "pending", &pending);
+        calldata_free(&state);
+        if (pending || replay_saved_ || (!known && in_flight_.now && GetTickCount() - in_flight_since_ <= kSaveTimeoutMs)) return;
+      }
       save_in_flight_ = false;
       save_timeout_reported_ = false;
       last_error_ = "the buffer stopped before the clip was saved";

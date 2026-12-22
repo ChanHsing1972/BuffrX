@@ -83,6 +83,7 @@ static std::string source_root() {
 #include "../src/engine/ring_disk.h"
 #include "../src/engine/ring_spill.h"
 #include "../src/engine/ring_store.h"
+#include "../src/engine/mux_process.h"
 #include "../src/engine/performance.h"
 #include "../src/engine/process_tuning.h"
 #include "../src/engine/recording_watch.h"
@@ -3943,6 +3944,30 @@ void test_save_filing() {
   check(GetFileAttributesA(filed.path.c_str()) != INVALID_FILE_ATTRIBUTES, "with the file really there");
 
   remove_tree(root);
+}
+
+void test_mux_process() {
+  wchar_t path[MAX_PATH * 2] = {};
+  GetModuleFileNameW(nullptr, path, MAX_PATH * 2);
+  const std::vector<unsigned char> bytes(256 * 1024, 0x5a);
+  auto child = bx::MuxProcess::start({path, L"--mux-test-drain", L"a\\b with spaces\"", L""});
+  check(child != nullptr, "a replay mux child starts with redirected handles");
+  if (child) {
+    check(child->write(bytes.data(), static_cast<DWORD>(bytes.size()), 2000), "the mux child can drain stderr and accept packets");
+    check(child->finish(2000) == 0, "the mux child's exit verdict is returned after stdin closes");
+  }
+  auto stalled = bx::MuxProcess::start({path, L"--mux-test-stall"});
+  check(stalled != nullptr, "a stalled mux child starts");
+  if (stalled) {
+    const DWORD began = GetTickCount();
+    check(!stalled->write(bytes.data(), static_cast<DWORD>(bytes.size()), 200), "a blocked mux pipe has a write deadline");
+    check(stalled->finish(200) != 0 && GetTickCount() - began < 5000, "a blocked mux child ends without a clean verdict");
+  }
+  auto closing = bx::MuxProcess::start({path, L"--mux-test-stall"});
+  if (closing) {
+    const DWORD began = GetTickCount();
+    check(closing->finish(200) != 0 && GetTickCount() - began < 5000, "a mux child that never exits is terminated at the deadline");
+  }
 }
 
 void test_pipe_server() {
@@ -13357,7 +13382,19 @@ void test_i18n() {
   check(std::string(code()) == "en" && std::string(setting()) == "en", "the resolved and stored languages agree");
 }
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc > 1 && std::string(argv[1]) == "--mux-test-drain") {
+    if (argc != 4 || std::string(argv[2]) != "a\\b with spaces\"" || *argv[3]) return 4;
+    char buffer[4096] = {};
+    DWORD amount = 0;
+    // More than a pipe buffer on stderr, while still accepting stdin.
+    for (int i = 0; i < 64; ++i) WriteFile(GetStdHandle(STD_ERROR_HANDLE), buffer, sizeof(buffer), &amount, nullptr);
+    size_t total = 0;
+    while (ReadFile(GetStdHandle(STD_INPUT_HANDLE), buffer, sizeof(buffer), &amount, nullptr) && amount) total += amount;
+    return total == 256 * 1024 ? 0 : 3;
+  }
+  if (argc > 1 && std::string(argv[1]) == "--mux-test-stall") { Sleep(10000); return 0; }
+
   char helper_mode[32] = {};
   const DWORD helper_length = GetEnvironmentVariableA("BUFFRX_LINK_TEST_HELPER", helper_mode, sizeof(helper_mode));
   if (helper_length > 0 && helper_length < sizeof(helper_mode)) return link_test_helper(helper_mode);
@@ -13516,6 +13553,7 @@ test_card_title();
   g_failures += test_ring_save_result();
   g_failures += test_ring_save_parts();
   g_failures += test_save_publish();
+  test_mux_process();
   test_pipe_server();
   test_pipe_slots_recover();
   test_timeline_ui_requests();

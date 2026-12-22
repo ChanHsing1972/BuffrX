@@ -22,6 +22,8 @@
 #include <vector>
 
 #include "../shared/log.h"
+#include "../shared/files.h"
+#include "mux_process.h"
 #include "library.h"
 #include "media.h"
 #include "packet_hash.h"
@@ -135,7 +137,7 @@ struct Ring {
   std::mutex result_mutex;
   SaveOutcome last_result;
   std::atomic<uint64_t> save_seq{0};
-  os_process_pipe_t* pipe = nullptr;
+  std::unique_ptr<MuxProcess> pipe;
   std::atomic<int> last_skipped{0};  // packets the last save left out because the disk part could not be read
 
   // Encoder swaps (plan 008). `keep_store` is set by the host just before it stops the output for a swap: the stop then leaves the footage, the
@@ -451,7 +453,7 @@ void add_audio_params(os_process_args_t* args, const AudioEpoch& audio) {
 
 // The muxer process for one save: its command line is what OBS's own muxer builds (path, which streams, the codec parameters, the
 // muxer settings), and the packets follow on its stdin. The codec parameters are the epoch's own (see EpochInfo).
-os_process_pipe_t* start_muxer(Ring& ring, const std::string& path, const EpochInfo& epoch) {
+std::unique_ptr<MuxProcess> start_muxer(Ring& ring, const std::string& path, const EpochInfo& epoch) {
   char* exe = os_get_executable_path_ptr("obs-ffmpeg-mux.exe");
   os_process_args_t* args = os_process_args_create(exe);
   bfree(exe);
@@ -468,9 +470,12 @@ os_process_pipe_t* start_muxer(Ring& ring, const std::string& path, const EpochI
   const char* muxer_settings = obs_data_get_string(settings, "muxer_settings");
   os_process_args_add_arg(args, muxer_settings ? muxer_settings : "");
   obs_data_release(settings);
-  os_process_pipe_t* pipe = os_process_pipe_create2(args, "w");
+  std::vector<std::wstring> arguments;
+  const size_t count = os_process_args_get_argc(args);
+  char** argv = os_process_args_get_argv(args);
+  for (size_t i = 0; i < count; ++i) arguments.push_back(wide_path(argv[i]));
   os_process_args_destroy(args);
-  return pipe;
+  return MuxProcess::start(arguments);
 }
 
 bool write_packet(Ring& ring, const PacketFields& packet) {
@@ -481,8 +486,8 @@ bool write_packet(Ring& ring, const PacketFields& packet) {
   info.index = packet.track;
   info.type = packet.video ? kPacketVideo : kPacketAudio;
   info.keyframe = packet.keyframe;
-  if (os_process_pipe_write(ring.pipe, reinterpret_cast<const uint8_t*>(&info), sizeof(info)) != sizeof(info)) return false;
-  if (os_process_pipe_write(ring.pipe, packet.data, packet.size) != packet.size) return false;
+  if (!ring.pipe->write(&info, sizeof(info))) return false;
+  if (!ring.pipe->write(packet.data, packet.size)) return false;
   return true;
 }
 
@@ -658,7 +663,7 @@ bool write_packet_part(Ring& ring, Store::SaveJob& job, const std::vector<uint32
   }
   // Waits for the muxer to finish the file. Its exit code is its verdict on the file: a disk that filled as the
   // last fragment was written took every packet and still left a file that is not a clip.
-  outcome.muxer_exit = os_process_pipe_destroy(ring.pipe);
+  outcome.muxer_exit = ring.pipe->finish();
   ring.pipe = nullptr;
   if (outcome.muxer_exit != 0) {
     BX_LOG_WARN("the muxer ended with code %d writing %s", outcome.muxer_exit, path.c_str());
@@ -1026,7 +1031,7 @@ void mux_thread_main(Ring* ring, const SaveName& name, int seconds) {
     }
     // Waits for the muxer to finish the file. Its exit code is its verdict on the file: a disk that filled as the
     // last fragment was written took every packet and still left a file that is not a clip.
-    muxer_exit = os_process_pipe_destroy(ring->pipe);
+    muxer_exit = ring->pipe->finish();
   }
   ring->pipe = nullptr;
   // The writer's verdict: every write reached it and its process ended cleanly. Only then may the file take the name the
@@ -1093,10 +1098,17 @@ void start_save(Ring& ring) {
   ring.muxing = true;
   const int seconds = ring.save_seconds.exchange(0);
   ring.mux_done = false;
-  ring.mux_thread = std::thread([&ring, name, seconds]() {
-    mux_thread_main(&ring, name, seconds);
+  try {
+    ring.mux_thread = std::thread([&ring, name, seconds]() {
+      mux_thread_main(&ring, name, seconds);
+      ring.mux_done = true;
+    });
+  } catch (const std::exception& error) {
+    BX_LOG_WARN("the replay save worker could not start: %s", error.what());
+    ring.muxing = false;
+    finish_save(ring, save_result(name.id, std::string(), false, false, 0, 0, false, false));
     ring.mux_done = true;
-  });
+  }
 }
 
 // Starts the save that was asked for, unless one is still being written (it then waits for the next packet). The
@@ -1178,6 +1190,11 @@ void memory_budget_proc(void* data, calldata_t* call) {
   calldata_get_int(call, "mb", &mb);
   ring->store.memory_budget(std::clamp<long long>(mb, 0, 2048) * 1024 * 1024);
   ring->spill_cv.notify_one();
+}
+
+void save_pending_proc(void* data, calldata_t* call) {
+  auto* ring = static_cast<Ring*>(data);
+  calldata_set_bool(call, "pending", !ring->mux_done || ring->save_ts != 0);
 }
 
 void last_replay_proc(void* data, calldata_t* call) {
@@ -1297,6 +1314,7 @@ void* ring_create(obs_data_t*, obs_output_t* output) {
   proc_handler_add(procs, "void save()", save_proc, ring);
   proc_handler_add(procs, "void save_seconds(int seconds, int now, out bool accepted)", save_seconds_proc, ring);
   proc_handler_add(procs, "void memory_budget(int mb)", memory_budget_proc, ring);
+  proc_handler_add(procs, "void save_pending(out bool pending)", save_pending_proc, ring);
   proc_handler_add(procs, "void get_last_replay(out string path)", last_replay_proc, ring);
   proc_handler_add(procs,
                    "void save_result(out int id, out bool finished, out bool ok, out bool partial, out int skipped, "
@@ -1356,11 +1374,8 @@ bool ring_start(void* data) {
   ring->keep_store = false;  // an ask that ran out of time is not a swap: this is a fresh buffer
   join_mux(*ring);  // a save from before a restart
   teardown(*ring);
-  {
-    // A fresh ring has no save verdict: an older one must not be read as this buffer's.
-    std::lock_guard<std::mutex> lock(ring->result_mutex);
-    ring->last_result = SaveOutcome{};
-  }
+  // Keep the last verdict until the next save publishes its own. Its signal may have arrived
+  // during this restart, after the host last checked its flag.
   obs_data_t* settings = obs_output_get_settings(ring->output);
   ring->store.configure(obs_data_get_int(settings, "max_time_sec") * 1000000ll, obs_data_get_int(settings, "max_size_mb") * (1024ll * 1024ll));
   {
