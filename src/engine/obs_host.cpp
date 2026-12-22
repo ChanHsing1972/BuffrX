@@ -3985,7 +3985,11 @@ void ObsHost::queue_session_chunk(const std::string& file, uint32_t start_ms, ui
   chunk.wall_end_ms = chunk.wall_start_ms + static_cast<int64_t>(end_ms - start_ms);
   chunk.published = true;
   chunk.epoch = timeline_epoch_;
-  pending_chunks_.push_back(PendingChunk{session_.id, chunk, GetTickCount()});
+  PendingChunk pending{session_.id, chunk, GetTickCount()};
+  std::string journal_error;
+  pending.journaled = session_store_queue_pending(pending.session_id, pending.chunk, journal_error);
+  if (!pending.journaled) BX_LOG_WARN("the chunk boundary could not be persisted yet: %s", journal_error.c_str());
+  pending_chunks_.push_back(std::move(pending));
 }
 
 void ObsHost::reap_output(obs_output* output, const std::string& delete_path, obs_encoder* video_encoder,
@@ -4052,6 +4056,10 @@ void ObsHost::pending_chunk_publish_locked(uint32_t now) {
     PendingChunk& pending = pending_chunks_[static_cast<size_t>(index)];
     if (pending.last_attempt_ms && now - pending.last_attempt_ms < 1000) { ++index; continue; }
     pending.last_attempt_ms = now;
+    if (!pending.journaled) {
+      std::string journal_error;
+      pending.journaled = session_store_queue_pending(pending.session_id, pending.chunk, journal_error);
+    }
     if (file_writer_closed(pending.chunk.file)) {
       // Automatic lanes collect the names that were on them during this chunk; a program that arrived
       // after the chunk opened is named before the labels are bound to the final bytes. A chunk's span is

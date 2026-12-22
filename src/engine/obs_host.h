@@ -941,6 +941,7 @@ private:
     uint32_t since_ms = 0;
     uint32_t last_attempt_ms = 0;
     bool warned = false;
+    bool journaled = false;
   };
   std::vector<PendingChunk> pending_chunks_;
   static constexpr uint32_t kPendingPublishTimeoutMs = 5000;

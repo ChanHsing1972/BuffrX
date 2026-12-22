@@ -96,6 +96,9 @@ void session_thumbs_remove(const std::string& id, const std::string& prefix);
 // Begins a session: makes the directory, writes an index with closed == false, hands back the entry.
 bool session_store_begin(const std::string& kind, SessionEntry& out, std::string& error);
 
+// Persists a closed span before its writer releases the file, so it can be recovered after a restart.
+bool session_store_queue_pending(const std::string& id, const SessionChunk& chunk, std::string& error);
+
 // Records a chunk that has just been closed, then rewrites the index.
 bool session_store_append_chunk(SessionEntry& entry, const SessionChunk& chunk, std::string& error);
 

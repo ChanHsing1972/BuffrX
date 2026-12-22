@@ -20,6 +20,7 @@
 #include "../shared/files.h"
 #include "audio_layout.h"
 #include "dir_listing.h"
+#include "file_final.h"
 #include "../shared/json.h"
 #include "../shared/log.h"
 #include "media_math.h"
@@ -205,6 +206,7 @@ bool write_text(const std::string& path, const std::string& text) {
 
 std::string session_directory(const std::string& id) { return join(root_now(), id); }
 std::string session_index_path(const std::string& id) { return join(join(root_now(), id), "index.json"); }
+std::string pending_index_path(const std::string& id) { return join(session_directory(id), "pending.json"); }
 // A session's markers sit in their own file beside the chunk index: adding or removing one then leaves the
 // index - the file every chunk append rewrites - byte for byte and untimed. The index still carries the
 // markers too, so a reader of either file sees a whole session.
@@ -369,6 +371,50 @@ bool json_to_entry(const Json& json, SessionEntry& out) {
   out.markers.clear();
   markers_from_json(json, out.markers);
   return true;
+}
+
+// The pending index holds exact split boundaries before the media writer releases its file.
+// It is separate from the playable index and survives an engine exit or an index write failure.
+bool read_pending_index(const std::string& id, SessionEntry& pending, std::string& error) {
+  pending = SessionEntry{};
+  pending.id = id;
+  const std::string path = pending_index_path(id);
+  if (!path_inside(path, root_now())) { error = "unsafe pending index path"; return false; }
+  if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) return true;
+  std::string text;
+  Json json;
+  if (file_size(path) > 8 * 1024 * 1024 || !read_text(path, text) || !Json::parse(text, json, error) ||
+      json["generator"].as_string() != "BuffrX Pending Index" || !json_to_entry(json, pending) || !same_file(pending.id, id)) {
+    error = "the pending session index is unreadable";
+    return false;
+  }
+  return true;
+}
+
+bool write_pending_index(const SessionEntry& pending, std::string& error) {
+  const std::string path = pending_index_path(pending.id);
+  if (!path_inside(path, root_now())) { error = "unsafe pending index path"; return false; }
+  if (pending.chunks.empty()) {
+    if (DeleteFileA(path.c_str()) || GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) return true;
+  } else {
+    Json json = entry_to_json(pending);
+    json.set("generator", Json("BuffrX Pending Index"));
+    if (write_text(path, json.dump())) return true;
+  }
+  error = "could not write the pending session index";
+  return false;
+}
+
+void retire_pending(const std::string& id, const std::string& file) {
+  SessionEntry pending;
+  std::string ignored;
+  if (!read_pending_index(id, pending, ignored)) return;
+  const auto end = std::remove_if(pending.chunks.begin(), pending.chunks.end(), [&](const SessionChunk& chunk) {
+    return same_file(chunk.file, file);
+  });
+  if (end == pending.chunks.end()) return;
+  pending.chunks.erase(end, pending.chunks.end());
+  if (!write_pending_index(pending, ignored)) BX_LOG_WARN("%s", ignored.c_str());
 }
 
 bool write_index(const SessionEntry& entry, std::string& error) {
@@ -548,6 +594,22 @@ bool session_store_begin(const std::string& kind, SessionEntry& out, std::string
   return write_index(out, error);
 }
 
+bool session_store_queue_pending(const std::string& id, const SessionChunk& chunk, std::string& error) {
+  std::lock_guard<std::recursive_mutex> lock(g_store_mutex);
+  if (!session_id_is_safe(id) || !path_inside(session_media_dir(id), root_now()) ||
+      !session_chunk_path(chunk.file, session_media_dir(id), DirListing())) {
+    error = "unsafe pending session chunk path";
+    return false;
+  }
+  SessionEntry pending;
+  if (!read_pending_index(id, pending, error)) return false;
+  if (std::any_of(pending.chunks.begin(), pending.chunks.end(), [&](const SessionChunk& known) {
+        return same_file(known.file, chunk.file);
+      })) return true;
+  pending.chunks.push_back(chunk);
+  return write_pending_index(pending, error);
+}
+
 bool session_store_append_chunk(SessionEntry& entry, const SessionChunk& chunk, std::string& error) {
   std::lock_guard<std::recursive_mutex> lock(g_store_mutex);
   if (!session_id_is_safe(entry.id) || !path_inside(session_media_dir(entry.id), root_now()) ||
@@ -555,11 +617,20 @@ bool session_store_append_chunk(SessionEntry& entry, const SessionChunk& chunk, 
     error = "unsafe session chunk path";
     return false;
   }
+  if (std::any_of(entry.chunks.begin(), entry.chunks.end(), [&](const SessionChunk& known) {
+        return same_file(known.file, chunk.file);
+      })) {
+    retire_pending(entry.id, chunk.file);
+    return true;
+  }
   entry.chunks.push_back(chunk);
   // The size is the file's own, the one the store counts and deletes, not a caller's estimate.
   const int64_t measured = file_size(chunk.file);
   if (measured > 0) entry.chunks.back().bytes = measured;
-  if (write_index(entry, error)) return true;
+  if (write_index(entry, error)) {
+    retire_pending(entry.id, chunk.file);
+    return true;
+  }
   entry.chunks.pop_back();
   return false;
 }
@@ -687,7 +758,8 @@ void recover_chunks(SessionEntry& entry) {
       return out;
     }();
     if (lower.size() < 4 || lower.rfind(".mp4") != lower.size() - 4) continue;
-    files.push_back(join(media, name));
+    const std::string path = join(media, name);
+    if (file_writer_closed(path)) files.push_back(path);
   } while (FindNextFileA(search, &found) != 0);
   FindClose(search);
   if (files.empty()) return;
@@ -755,6 +827,40 @@ void recover_chunks(SessionEntry& entry) {
   }
 }
 
+// Recover only known boundaries here. Unknown files still use the conservative crash recovery below.
+void recover_pending_chunks(SessionEntry& entry) {
+  SessionEntry pending;
+  std::string error;
+  if (!read_pending_index(entry.id, pending, error) || pending.chunks.empty()) return;
+  SessionEntry next = entry;
+  const std::string media = session_media_dir(entry.id);
+  const DirListing listing;
+  std::vector<SessionChunk> remaining;
+  for (SessionChunk chunk : pending.chunks) {
+    if (!session_chunk_path(chunk.file, media, listing)) { remaining.push_back(chunk); continue; }
+    if (std::any_of(next.chunks.begin(), next.chunks.end(), [&](const SessionChunk& known) {
+          return same_file(known.file, chunk.file);
+        })) continue;
+    if (chunk.start_ms == chunk.end_ms || !file_writer_closed(chunk.file) || (chunk.bytes = file_size(chunk.file)) <= 0) {
+      remaining.push_back(chunk);
+      continue;
+    }
+    chunk.published = true;
+    next.chunks.push_back(std::move(chunk));
+  }
+  if (next.chunks.size() != entry.chunks.size()) {
+    std::stable_sort(next.chunks.begin(), next.chunks.end(), [&](const SessionChunk& a, const SessionChunk& b) {
+      return a.start_ms - entry.started_ms < b.start_ms - entry.started_ms;
+    });
+    if (!write_index(next, error)) return;
+    entry = std::move(next);
+  }
+  if (remaining.size() != pending.chunks.size()) {
+    pending.chunks = std::move(remaining);
+    if (!write_pending_index(pending, error)) BX_LOG_WARN("%s", error.c_str());
+  }
+}
+
 bool session_store_load_one(const std::string& id, SessionEntry& out, std::string& error) {
   if (!session_id_is_safe(id)) {
     error = "unsafe session id";
@@ -817,7 +923,10 @@ bool session_store_load_one(const std::string& id, SessionEntry& out, std::strin
   // recording, so they are picked up here - but only when no writer owns the session any more. A live
   // writer publishes its own chunks, and recovering for it filed the chunk it was still holding a second
   // time. A read of a live session therefore writes nothing at all.
-  if (out.interrupted && !writer_is_live(out.id)) recover_chunks(out);
+  if (!writer_is_live(out.id)) {
+    recover_pending_chunks(out);
+    if (out.interrupted) recover_chunks(out);
+  }
   refresh_chunk_sizes(out);
   return true;
 }
@@ -858,6 +967,12 @@ bool session_store_delete(const SessionEntry& entry, std::string& error) {
   if (!path_inside(directory, root_now()) || !path_inside(media, root_now()) ||
       !path_inside(session_thumbs_dir(entry.id), root_now())) {
     error = "refusing to delete a session through an unsafe path";
+    return false;
+  }
+  SessionEntry pending;
+  if (!read_pending_index(entry.id, pending, error)) return false;
+  if (!pending.chunks.empty()) {
+    error = "the session still has unpublished chunks";
     return false;
   }
   // Only files inside this session's own directory are ever removed, so a tampered index cannot turn

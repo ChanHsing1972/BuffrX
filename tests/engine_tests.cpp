@@ -5454,6 +5454,33 @@ void test_timeline_chunks() {
         "a missing session tick start keeps the session's wall start, without wrapping");
 }
 
+void test_pending_session_index() {
+  const std::string root = temp_directory() + "\\pending-sessions";
+  bx::session_store_init(root);
+  bx::SessionEntry session;
+  std::string error;
+  check(bx::session_store_begin("timeline", session, error), "a session begins for durable split boundaries");
+  bx::SessionChunk first{bx::session_media_dir(session.id) + "\\first.mp4", 32, session.started_ms, session.started_ms + 1000};
+  bx::SessionChunk second{bx::session_media_dir(session.id) + "\\second.mp4", 64, session.started_ms + 1000, session.started_ms + 2000};
+  first.epoch = 1;
+  second.epoch = 2;
+  write_bytes(first.file, 32);
+  write_bytes(second.file, 64);
+  check(bx::session_store_queue_pending(session.id, first, error) &&
+            bx::session_store_queue_pending(session.id, second, error), "two split boundaries are persisted before publication");
+  bx::SessionEntry loaded;
+  check(bx::session_store_load_one(session.id, loaded, error) && loaded.chunks.empty(), "a live writer retains ownership of its pending chunks");
+  check(bx::session_store_close(session, session.started_ms + 2000, error), "the writer closes before pending publication");
+  check(bx::session_store_load_one(session.id, loaded, error) && loaded.chunks.size() == 2 &&
+            loaded.chunks[0].start_ms == first.start_ms && loaded.chunks[1].end_ms == second.end_ms &&
+            loaded.chunks[0].epoch == 1 && loaded.chunks[1].epoch == 2, "two unindexed chunks recover their exact spans and epochs");
+  check(bx::session_store_load_one(session.id, loaded, error) && loaded.chunks.size() == 2,
+        "reading a recovered session twice does not duplicate chunks");
+  check(bx::session_store_append_chunk(loaded, first, error) && loaded.chunks.size() == 2,
+        "an already recovered pending append is idempotent");
+  check(bx::session_store_delete(loaded, error), "a recovered session can be deleted normally");
+}
+
 void test_dir_listing() {
   std::printf("directory listing\n");
   CreateDirectoryA(temp_directory().c_str(), nullptr);
@@ -13509,6 +13536,7 @@ test_card_title();
   test_timeline_chunks();
   test_timeline_store_reads();
   test_recovery_path_forms();
+  test_pending_session_index();
   test_dir_listing();
   test_file_finality();
   test_timeline_state();
