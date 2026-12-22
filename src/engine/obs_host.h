@@ -885,6 +885,7 @@ private:
   uint32_t timeline_last_write_ms_ = 0;
   bool timeline_wake_gap_pending_ = false;
   std::string timeline_game_exe_;
+  uint32_t timeline_game_marker_retry_ = 0;
   std::string timeline_last_error_;  // the last refusal, so a start retried every tick is logged once
   // The stream layout a Timeline segment is written in (encoder, picture, audio tracks) and the epoch it belongs
   // to: a segment opened in another layout starts a new epoch, so the strip draws the line and a save never plans across it.

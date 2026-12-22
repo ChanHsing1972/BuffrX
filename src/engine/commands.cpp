@@ -112,6 +112,11 @@ bool load_timeline_entry(const std::string& id, SessionEntry& entry, std::string
   return false;
 }
 
+std::string timeline_output_stem(const SessionEntry& entry, int64_t start_ms) {
+  const std::string game = session_game_at(entry, start_ms);
+  return timestamped_stem_now((game.empty() ? std::string("BuffrX") : media_folder_name(game)) + " Timeline");
+}
+
 // The strip's spans: one per playable chunk, moved onto the session's own clock (timeline_thumbs.h
 // decides which moments become pictures from here).
 std::vector<TimelineThumbSpan> timeline_thumb_spans(const SessionEntry& entry, const std::vector<size_t>& playable) {
@@ -1705,8 +1710,7 @@ bool Protocol::timeline_save(const Json& args, Json& out, std::string& error) {
   }
   const std::string stem = args.has("name") && !args["name"].as_string().empty()
                                ? args["name"].as_string()
-                               : timestamped_stem_now((session_game_at(entry, start_ms).empty() ? "BuffrX" :
-                                     media_folder_name(session_game_at(entry, start_ms))) + std::string(" Timeline"));
+                               : timeline_output_stem(entry, start_ms);
   // The join writes beside the clip under a name the library never lists (`list_directory` drops any
   // name holding `.part`), and the clip takes its own name only once the whole file has verified: a
   // half-made copy is never visible, and a failed save never reaches the name the library would show.
@@ -3643,8 +3647,7 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
     }
     const std::string extension = dot == std::string::npos ? "." + container : first.substr(dot);
     const std::string stem = args.has("name") && !args["name"].as_string().empty() ? args["name"].as_string()
-                                                                                    : timestamped_stem_now((session_game_at(entry, start_ms).empty() ? "BuffrX" :
-                                     media_folder_name(session_game_at(entry, start_ms))) + std::string(" Timeline"));
+                                                                                    : timeline_output_stem(entry, start_ms);
     // What the output's sound can honestly be is decided from the chunks this export will really join, each
     // read with its own audio stream count - never the output's - and before a copy or an encode starts. A
     // chunk holding a full mix joined with one holding only independent tracks cannot be described by any
