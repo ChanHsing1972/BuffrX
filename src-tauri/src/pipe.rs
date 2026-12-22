@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, WriteHalf};
 use tokio::net::windows::named_pipe::ClientOptions;
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{Mutex, Notify, oneshot};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// The engine's pipe: `buffrx`, or `BUFFRX_PIPE` when a test engine runs beside the one in use.
@@ -107,6 +107,7 @@ pub struct PipeClient {
     next_id: Arc<Mutex<i64>>,
     writer: Arc<Mutex<Option<WriteHalf<tokio::net::windows::named_pipe::NamedPipeClient>>>>,
     connected: Arc<Mutex<bool>>,
+    broken: Notify,
 }
 
 struct Pending {
@@ -138,6 +139,7 @@ impl PipeClient {
             next_id: Arc::new(Mutex::new(1)),
             writer: Arc::new(Mutex::new(None)),
             connected: Arc::new(Mutex::new(false)),
+            broken: Notify::new(),
         }
     }
 
@@ -218,7 +220,11 @@ impl PipeClient {
                             let _ = client.app.emit("engine_status", "connected");
                             loop {
                                 let mut header = [0u8; 4];
-                                match reader.read_exact(&mut header).await {
+                                let read = tokio::select! {
+                                    value = reader.read_exact(&mut header) => value,
+                                    _ = client.broken.notified() => break,
+                                };
+                                match read {
                                     Ok(_) => {}
                                     Err(_) => break,
                                 }
@@ -227,7 +233,11 @@ impl PipeClient {
                                     break;
                                 }
                                 let mut payload = vec![0u8; len];
-                                if reader.read_exact(&mut payload).await.is_err() {
+                                let read = tokio::select! {
+                                    value = reader.read_exact(&mut payload) => value,
+                                    _ = client.broken.notified() => break,
+                                };
+                                if read.is_err() {
                                     break;
                                 }
                                 let text = String::from_utf8_lossy(&payload).to_string();
@@ -340,17 +350,25 @@ impl PipeClient {
                 self.log("send failed: not connected");
                 return Err("the BuffrX engine is not running".to_string());
             }
-            let mut write_failed: Option<String> = None;
+            let write_failed: Option<String>;
             {
                 let mut w = self.writer.lock().await;
                 if let Some(writer) = w.as_mut() {
                     let bytes = outgoing_text.as_bytes();
                     let len = bytes.len() as u32;
-                    let result = writer.write_all(&len.to_le_bytes()).await;
-                    let result = if result.is_err() { result } else { writer.write_all(bytes).await };
-                    let result = if result.is_err() { result } else { writer.flush().await };
-                    if let Err(e) = result {
-                        write_failed = Some(e.to_string());
+                    let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                        writer.write_all(&len.to_le_bytes()).await?;
+                        writer.write_all(bytes).await?;
+                        writer.flush().await
+                    }).await;
+                    write_failed = match result {
+                        Ok(Ok(())) => None,
+                        Ok(Err(error)) => Some(error.to_string()),
+                        Err(_) => Some("engine write timed out".to_string()),
+                    };
+                    if write_failed.is_some() {
+                        *w = None;
+                        self.broken.notify_one();
                     }
                 } else {
                     let mut pending = self.pending.lock().await;

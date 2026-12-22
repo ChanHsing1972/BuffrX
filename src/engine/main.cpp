@@ -757,8 +757,8 @@ int main(int argc, char** argv) {
   // The interface, drawn in this process (src/engine/ui): it sends the protocol's own commands through
   // Protocol::handle and receives every event the pipe clients do.
   ui::UiHost ui_host;
-  auto emit = [&](const std::string& frame) {
-    if (server.running()) server.broadcast(frame);
+  auto emit = [&](const std::string& frame, bool status = false) {
+    if (server.running()) server.broadcast_async(frame, status);
     ui_host.push_event(frame);
   };
   // The engine's own notification card (toast.h): created with the message window below, safe to call
@@ -905,7 +905,7 @@ int main(int argc, char** argv) {
     Json data = Json::object();
     data.set("files", list);
     data.set("preview", Json(preview));
-    server.broadcast(Protocol::make_event("editor.files", data));
+    server.broadcast_async(Protocol::make_event("editor.files", data));
     return true;
   };
 
@@ -1185,7 +1185,7 @@ int main(int argc, char** argv) {
       if (!update_apply_allowed(host.recording_busy())) {
         protocol.report_update_error("Stop the recording first. The update will wait until it ends.");
         notify(ToastKind::warning, "Stop the recording first", "The update will wait until the recording ends.");
-        emit(Protocol::make_event("status", protocol.status_json()));
+        emit(Protocol::make_event("status", protocol.status_json()), true);
         return;
       }
       std::string install_error;
@@ -1248,7 +1248,7 @@ int main(int argc, char** argv) {
       ui_host.request("toggle");
     }
     if (!action_error.empty()) BX_LOG_WARN("action %s failed: %s", action.c_str(), action_error.c_str());
-    emit(Protocol::make_event("status", protocol.status_json()));
+    emit(Protocol::make_event("status", protocol.status_json()), true);
   };
 
   // Hotkeys and tray actions run here, one at a time and in order, never on the window thread. They
@@ -1928,7 +1928,7 @@ int main(int argc, char** argv) {
       beat.emit = false;
     }
     ui_host.set_buffer_active(stats.buffer_active);
-    if (send) emit(Protocol::make_event("status", status));
+    if (send) emit(Protocol::make_event("status", status), true);
     std::string tooltip = i18n::tr(stats.buffer_active ? "BuffrX - buffering" : "BuffrX - buffer stopped");
     if (stats.recording) tooltip += i18n::tr(" + recording");
     tooltip += " | " + i18n::trf("{0} fps", {std::to_string(static_cast<int>(stats.capture_fps))});

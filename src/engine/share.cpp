@@ -147,12 +147,8 @@ Json ShareService::job_json_locked(const Job& job) const {
 }
 
 void ShareService::publish(const std::shared_ptr<Job>& job) {
-  Json data;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    data = job_json_locked(*job);
-  }
-  if (emit) emit("share.changed", data);
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!stopped_ && emit) emit("share.changed", job_json_locked(*job));
 }
 
 std::shared_ptr<ShareService::Job> ShareService::find(const std::string& id) {
@@ -208,6 +204,10 @@ bool ShareService::prepare(const std::string& file, int limit_mib, bool fit, Jso
     std::lock_guard<std::mutex> lock(mutex_);
     if (stopped_) {
       error = "BuffrX is closing";
+      return false;
+    }
+    if (jobs_.size() >= 64 || (!job->fit.copy && running_ >= 2)) {
+      error = "too many sharing jobs; close or cancel a share and try again";
       return false;
     }
     job->id = "s" + std::to_string(GetTickCount64()) + "-" + std::to_string(++next_id_);
@@ -437,6 +437,10 @@ bool ShareService::post_discord(const std::string& id, const std::string& messag
     }
     if (stopped_) {
       error = "BuffrX is closing";
+      return false;
+    }
+    if (running_ >= 2) {
+      error = "too many sharing jobs; try again when one finishes";
       return false;
     }
     job->state = "posting";

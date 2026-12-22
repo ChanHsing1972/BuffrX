@@ -3977,6 +3977,15 @@ void test_pipe_server() {
 
   for (int i = 0; i < 200 && frames_read.load() < 96; ++i) Sleep(20);
   check(frames_read.load() == 96, "the client that keeps reading receives every frame");
+  bx::PipeClient stalled;
+  check(stalled.connect(name, 2000), "a new non-reading client connects");
+  for (int i = 0; i < 100 && server.client_count() < 2; ++i) Sleep(20);
+  const DWORD enqueue_started = GetTickCount();
+  const std::string large_frame(128 * 1024, 'y');
+  for (int i = 0; i < 16; ++i) server.broadcast_async(large_frame);
+  check(GetTickCount() - enqueue_started < 500, "the async event producer does not block on a non-reading client");
+  for (int i = 0; i < 200 && frames_read.load() < 112; ++i) Sleep(20);
+  check(frames_read.load() == 112, "the async broadcaster reaches the reader after dropping a stalled client");
 
   server.stop();
   draining.join();

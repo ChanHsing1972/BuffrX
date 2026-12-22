@@ -242,11 +242,37 @@ public:
     // leave the server answering nobody while the engine is perfectly alive.
     start_workers(kWorkers, pending_);
     if (background_command_) start_workers(1, background_);
+    broadcaster_ = std::thread([this] {
+      while (true) {
+        std::string payload;
+        {
+          std::unique_lock<std::mutex> lock(event_mutex_);
+          event_ready_.wait(lock, [&] { return !running_ || !events_.empty() || !latest_status_.empty(); });
+          if (!running_) return;
+          if (!events_.empty()) {
+            payload = std::move(events_.front());
+            events_.pop_front();
+            event_bytes_ -= payload.size();
+          } else {
+            payload.swap(latest_status_);
+          }
+        }
+        broadcast(payload);
+      }
+    });
     return true;
   }
 
   void stop() {
     if (!running_.exchange(false)) return;
+    event_ready_.notify_all();
+    if (broadcaster_.joinable()) broadcaster_.join();
+    {
+      std::lock_guard<std::mutex> lock(event_mutex_);
+      events_.clear();
+      latest_status_.clear();
+      event_bytes_ = 0;
+    }
 
     // The workers are told to stop and are waited for: a command still running when the server
     // goes is a command writing into a pipe that is closing.
@@ -315,6 +341,27 @@ public:
       }
     }
     for (auto& target : targets) write_to(*target.first, target.second, payload);
+  }
+
+  // Status is replaceable. Other events are kept in order, with a fixed memory budget even if a client stops reading.
+  // The recorder and window never wait on a pipe write.
+  void broadcast_async(const std::string& payload, bool status = false) {
+    if (payload.size() > kMaxFrameBytes) return;
+    {
+      std::lock_guard<std::mutex> lock(event_mutex_);
+      if (!running_) return;
+      if (status) {
+        latest_status_ = payload;
+      } else {
+        if (events_.size() >= 64 || event_bytes_ + payload.size() > kMaxFrameBytes) {
+          BX_LOG_WARN("the pipe event queue is full; a notification was dropped");
+          return;
+        }
+        event_bytes_ += payload.size();
+        events_.push_back(payload);
+      }
+    }
+    event_ready_.notify_one();
   }
 
   size_t client_count() {
@@ -638,6 +685,12 @@ private:
   std::mutex mutex_;
   std::map<int, std::shared_ptr<Client>> clients_;
   std::vector<std::thread> slots_;
+  std::thread broadcaster_;
+  std::mutex event_mutex_;
+  std::condition_variable event_ready_;
+  std::deque<std::string> events_;
+  std::string latest_status_;
+  size_t event_bytes_ = 0;
   // Independently bounded queues leave the ordinary workers available during media generation.
   PendingQueue pending_{kMaxPendingCommands, kMaxPendingBytes, 0, {}};
   PendingQueue background_{32, kMaxFrameBytes, 0, {}};
@@ -658,8 +711,8 @@ public:
   ~PipeClient() { disconnect(); }
 
   bool connect(const std::string& name, DWORD timeout_ms = 5000) {
-    const DWORD deadline = GetTickCount() + timeout_ms;
-    while (GetTickCount() < deadline) {
+    const DWORD started = GetTickCount();
+    while (GetTickCount() - started < timeout_ms) {
       HANDLE pipe = CreateFileA(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
       if (pipe != INVALID_HANDLE_VALUE) {
         pipe_ = pipe;
