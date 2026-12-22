@@ -241,8 +241,8 @@ int main(int argc, char** argv) {
       return std::string();
     };
     auto has_flag = [&](const char* flag) { return std::find(args.begin(), args.end(), flag) != args.end(); };
-    if (has_flag("--media-info")) {
-      const MediaDetails details = media_details(argument_after("--media-info", 1));
+    auto describe_media = [](const std::string& path) {
+      const MediaDetails details = media_details(path);
       Json json = Json::object();
       json.set("ok", Json(details.ok));
       if (!details.ok) json.set("error", Json(details.reason));
@@ -274,8 +274,23 @@ int main(int argc, char** argv) {
         tracks.push(entry);
       }
       json.set("audio", tracks);
+      return json;
+    };
+    if (has_flag("--media-info")) {
+      const Json json = describe_media(argument_after("--media-info", 1));
       std::printf("%s\n", json.dump().c_str());
-      return details.ok ? 0 : 3;
+      return json["ok"].as_bool() ? 0 : 3;
+    }
+    if (has_flag("--media-info-batch")) {
+      const auto flag = std::find(args.begin(), args.end(), "--media-info-batch");
+      const size_t count = static_cast<size_t>(args.end() - flag - 1);
+      if (count == 0 || count > 32) return 2;
+      Json items = Json::array();
+      for (auto file = flag + 1; file != args.end(); ++file) items.push(describe_media(*file));
+      Json result = Json::object();
+      result.set("items", std::move(items));
+      std::printf("%s\n", result.dump().c_str());
+      return 0;
     }
     if (has_flag("--media-packets")) {
       // The Timeline dedupe spike's probe: every packet of a file as packet_hash.h hashes it, one line each, after one line of stream signature.

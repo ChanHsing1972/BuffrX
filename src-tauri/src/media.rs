@@ -313,7 +313,7 @@ fn engine_command() -> std::process::Command {
 /// `--media-probe`, and `--media-audio`, which writes one track's copy into the data root's cache):
 /// its stdout. Files must lie in the allowed folders, outputs too.
 fn allowed_media_read(flag: &str) -> bool {
-    ["--media-info", "--media-peaks", "--media-keyframes", "--media-thumb", "--media-probe", "--media-audio"].contains(&flag)
+    ["--media-info", "--media-info-batch", "--media-peaks", "--media-keyframes", "--media-thumb", "--media-probe", "--media-audio"].contains(&flag)
 }
 
 fn audio_cache_name(path: &Path) -> bool {
@@ -333,6 +333,8 @@ fn validate_media_read(data_root: &Path, args: &[String]) -> Result<(), String> 
     }
     match flag {
         "--media-info" | "--media-keyframes" | "--media-probe" if args.len() == 2 => Ok(()),
+        "--media-info-batch" if (2..=33).contains(&args.len())
+            && args[1..].iter().all(|arg| is_allowed_to_read(data_root, Path::new(arg))) => Ok(()),
         "--media-peaks" if (2..=4).contains(&args.len()) && args.get(2).map_or(true, |v| v.parse::<u32>().is_ok())
           && args.get(3).map_or(true, |v| v == "raw") => Ok(()),
         "--media-audio" if args.len() == 4 && args[2].parse::<u32>().is_ok() => {
@@ -396,6 +398,8 @@ pub fn run(data_root: &Path, exports: &Exports, args: Vec<String>, id: Option<St
     let mut limit = std::time::Duration::from_secs(60);
     if flag == "--media-peaks" {
         limit = std::time::Duration::from_secs(600);
+    } else if flag == "--media-info-batch" {
+        limit = std::time::Duration::from_secs(120);
     }
     let outcome = receiver.recv_timeout(limit);
     // Whichever way it ended, the child is reaped here (or was already taken and ended by a cancel),

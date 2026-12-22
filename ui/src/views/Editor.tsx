@@ -14,7 +14,7 @@ import { editedCount, inheritLook, newClip, type SequenceClip } from '../lib/seq
 import { refreshConfig, toast, useApp } from '../lib/store'
 import { dropSession, leaseSession, releaseLeases, renewLeases, setConnection, syncSession, type LeaseBook, type LeasePorts } from '../lib/timeline_leases'
 import { close } from '../lib/window'
-import { IMAGE, VIDEO, loadDetails } from './editor-parts'
+import { IMAGE, VIDEO, loadDetails, loadDetailsBatch } from './editor-parts'
 import { LibraryRail } from './editor-panels'
 import { ImageEditor } from './ImageEditor'
 import { SequenceEditor } from './SequenceEditor'
@@ -148,23 +148,40 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
       if (stopped()) return
       if (source.session !== id) throw new Error(t('The requested Timeline session is no longer available.'))
       const plan = timelineEditorChunks(source.chunks)
-      const path = sessionSources.current.get(id) ?? await shell<string>('timeline_merge', { files: plan.chunks.map((chunk) => chunk.file) })
-      if (stopped()) return
-      sessionSources.current.set(id, path)
-      const key = path.toLowerCase()
-      let entry: SequenceClip | undefined
-      if (!known.current.has(key)) {
-        const details = await loadDetails(path)
-        if (stopped()) return
-        if (!details.ok || details.duration <= 0) throw new Error(details.error ?? t('The Timeline footage could not be read'))
-        entry = { ...newClip({ path, name: id, duration: details.duration, width: details.width,
-          height: details.height, fps: details.fps, bytes: details.bytes, modified: details.modified, audio: details.audio }), timelineSession: id }
-        known.current.add(key)
+      const existing = sessionSources.current.get(id)
+      if (existing && loadedSessions.current.has(id)) {
+        setFocusClip((old) => ({ id: existing.toLowerCase(), serial: (old?.serial ?? 0) + 1 }))
+        return
       }
+      const entries: SequenceClip[] = []
+      // No full-session remux is needed just to edit: the sequence already plays and trims
+      // individual sources. Probe small batches in a child process and retain the original media.
+      for (let offset = 0; offset < plan.chunks.length; offset += 16) {
+        if (stopped()) return
+        const batch = plan.chunks.slice(offset, offset + 16)
+        const details = await loadDetailsBatch(batch.map((chunk) => chunk.file), 'timeline-info-' + id + '-' + offset)
+        if (stopped()) return
+        for (let index = 0; index < batch.length; index++) {
+          const path = batch[index].file
+          const detail = details[index]
+          if (!detail.ok || detail.duration <= 0)
+            throw new Error(detail.error ?? t('The Timeline footage could not be read'))
+          if (!known.current.has(path.toLowerCase())) {
+            entries.push({ ...newClip({ path, name: fileName(path), duration: detail.duration,
+              width: detail.width, height: detail.height, fps: detail.fps, bytes: detail.bytes,
+              modified: detail.modified, audio: detail.audio }), timelineSession: id })
+          }
+        }
+        setTimelineLoading(t('Preparing Timeline footage…') + ' ' + Math.min(offset + batch.length, plan.chunks.length)
+          + '/' + plan.chunks.length)
+      }
+      const path = plan.chunks[0].file
+      sessionSources.current.set(id, path)
       loadedSessions.current.add(id)
       leases.current.files.set(id, plan.chunks.map((chunk) => chunk.file.toLowerCase()))
-      if (entry) setClips((list) => [...list, inheritLook(entry!, list[0])])
-      setFocusClip((old) => ({ id: key, serial: (old?.serial ?? 0) + 1 }))
+      for (const entry of entries) known.current.add(entry.id)
+      if (entries.length) setClips((list) => [...list, ...entries.map((entry) => inheritLook(entry, list[0]))])
+      setFocusClip((old) => ({ id: path.toLowerCase(), serial: (old?.serial ?? 0) + 1 }))
       if (plan.hasGap || plan.changed) toast('info', t('Timeline footage opened'),
         plan.hasGap ? t('The session has gaps. Recorded parts are placed next to each other.') : t('Capture settings changed during this session. Its parts are kept in order.'))
     } catch (error) {

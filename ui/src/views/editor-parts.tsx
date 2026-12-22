@@ -38,8 +38,7 @@ export async function uniquePath(path: string): Promise<string> {
 }
 
 /** The file's own figures, read by a short-lived engine process. */
-export async function loadDetails(path: string): Promise<MediaDetails> {
-  const raw = (await runEngine(['--media-info', path])) as {
+interface RawMediaDetails {
     ok: boolean
     error?: string
     duration: number
@@ -52,6 +51,7 @@ export async function loadDetails(path: string): Promise<MediaDetails> {
     modified?: number
     audio: { index: number; channels: number; title?: string; role?: string; sources?: string[] }[]
   }
+function parseMediaDetails(raw: RawMediaDetails): MediaDetails {
   return {
     ok: raw.ok,
     error: raw.error,
@@ -73,6 +73,18 @@ export async function loadDetails(path: string): Promise<MediaDetails> {
       sources: track.sources ?? [],
     })),
   }
+}
+
+export async function loadDetails(path: string): Promise<MediaDetails> {
+  return parseMediaDetails(await runEngine(['--media-info', path]) as RawMediaDetails)
+}
+
+/** Read many short Timeline fragments in one process, keeping their own duration and audio labels. */
+export async function loadDetailsBatch(paths: string[], id?: string): Promise<MediaDetails[]> {
+  const reply = await runEngine(['--media-info-batch', ...paths], id) as { items?: RawMediaDetails[] }
+  if (!Array.isArray(reply.items) || reply.items.length !== paths.length)
+    throw new Error(t('The Timeline footage could not be read'))
+  return reply.items.map(parseMediaDetails)
 }
 
 export const ASPECTS: { value: string; label: string; ratio: number | null }[] = [
