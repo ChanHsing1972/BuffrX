@@ -197,8 +197,11 @@ try {
       Write-Host "Timeline and status queries during media work: $($timer.ElapsedMilliseconds)ms."
     }
     $timer.Restart()
-    $savedRange = Ask 'timeline.save' @{ start_ms = ($end - 10000); end_ms = $end; name = 'stability-soak-timeline' } 180000
+    $savedRange = Ask 'timeline.save' @{ start_ms = ($end - 10000); end_ms = $end } 180000
     if (-not $savedRange.file) { throw 'The Timeline range was not saved.' }
+    if ([IO.Path]::GetFileName($savedRange.file) -notlike 'BuffrX present loop Timeline *') {
+      throw "The default Timeline name does not start with the captured window: $($savedRange.file)"
+    }
     Write-Host "Timeline range saved in $($timer.ElapsedMilliseconds)ms."
     $saves++
     if ($MediaLoad) {

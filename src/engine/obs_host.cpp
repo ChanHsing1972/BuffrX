@@ -3023,13 +3023,13 @@ void ObsHost::poll_timeline(uint32_t now, const TimelineFacts& facts) {
     return;
   }
   const auto mark_game = [&](bool initial) {
-    if (facts.game_exe.empty() || (!initial && timeline_game_marker_retry_ &&
-        now - timeline_game_marker_retry_ < 5000)) return;
+    const std::string target = capture_folder();
+    const bool named_target = target != kDisplayFolder && target != kGameFolder;
+    if ((facts.game_exe.empty() && (!initial || !named_target)) ||
+        (!initial && timeline_game_marker_retry_ && now - timeline_game_marker_retry_ < 5000)) return;
     std::string session_id, marker_error;
     SessionMarker marker;
-    const std::string target = capture_folder();
-    const std::string label = target == kDisplayFolder || target == kGameFolder
-                                  ? media_folder_name(facts.game_exe) : target;
+    const std::string label = named_target ? target : media_folder_name(facts.game_exe);
     bool written = false;
     if (initial) {
       // The first game's marker belongs to the session start, even before its first complete frame.
@@ -3044,7 +3044,7 @@ void ObsHost::poll_timeline(uint32_t now, const TimelineFacts& facts) {
     }
     if (written) {
       if (initial && on_marker_added) on_marker_added(session_id, marker);
-      BX_LOG_INFO("timeline marker: game is %s", facts.game_exe.c_str());
+      BX_LOG_INFO("timeline marker: game is %s", label.c_str());
       timeline_game_exe_ = facts.game_exe;
       timeline_game_marker_retry_ = 0;
     } else if (!marker_error.empty() && marker_error != "no session open") {
