@@ -11,8 +11,8 @@ param(
   [switch]$ConfigureOnly,
   [switch]$NoStage,
   [switch]$ProductOnly,
-  # Automatic download and install are on by default; pass -AutoUpdate:$false to build check-and-notify only.
-  [switch]$AutoUpdate = $true
+  # Use check-and-notify by default until the fork publishes its own signed releases.
+  [switch]$AutoUpdate = $false
 )
 
 $ErrorActionPreference = 'Stop'

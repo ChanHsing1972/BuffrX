@@ -26,7 +26,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Automatic update download and silent install are enabled by default, including in unsigned builds by user decision.
 # Turning the switch off returns the product to check-and-notify; test actual release artifacts with Defender.
-option(BUFFRX_AUTO_UPDATE "Download and install updates automatically" ON)
+option(BUFFRX_AUTO_UPDATE "Download and install updates automatically" OFF)
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)

@@ -115,7 +115,7 @@ bool is_loopback_url(const std::string& endpoint) {
 std::string update_feed_url() {
   const char* probe = std::getenv("BUFFRX_UPDATE_FEED");
   if (probe != nullptr && is_loopback_url(probe)) return probe;
-  return "https://api.github.com/repos/bulhaa1/BuffrX/releases/latest";
+  return "https://api.github.com/repos/ChanHsing1972/BuffrX/releases/latest";
 }
 
 UpdateFeed parse_update_feed(const std::string& payload, const std::string& asset_name) {

@@ -4369,10 +4369,10 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
   if (command == "update.notes") {
     // The version is the running engine's own, never a caller-supplied URL.
     const std::string version = kEngineVersion;
-    UpdateFeed feed = fetch_update_feed("https://api.github.com/repos/bulhaa1/BuffrX/releases/tags/" + version,
+    UpdateFeed feed = fetch_update_feed("https://api.github.com/repos/ChanHsing1972/BuffrX/releases/tags/" + version,
                                         5000, std::string("BuffrX/") + version);
     if (!feed.ok && feed.error == "no release published yet")
-      feed = fetch_update_feed("https://api.github.com/repos/bulhaa1/BuffrX/releases/tags/v" + version,
+      feed = fetch_update_feed("https://api.github.com/repos/ChanHsing1972/BuffrX/releases/tags/v" + version,
                                5000, std::string("BuffrX/") + version);
     Json result = Json::object();
     result.set("found", Json(feed.ok));

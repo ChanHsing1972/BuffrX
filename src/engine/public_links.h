@@ -4,8 +4,8 @@
 #include <string>
 
 namespace bx {
-inline constexpr char kGithubUrl[] = "https://github.com/bulhaa1/BuffrX";
-inline constexpr char kReleasesUrl[] = "https://github.com/bulhaa1/BuffrX/releases/latest";
+inline constexpr char kGithubUrl[] = "https://github.com/ChanHsing1972/BuffrX";
+inline constexpr char kReleasesUrl[] = "https://github.com/ChanHsing1972/BuffrX/releases/latest";
 inline constexpr char kDiscordUrl[] = "https://discord.gg/834DEG4wM";
 inline constexpr char kSiteUrl[] = "https://buffrx.app/";
 
