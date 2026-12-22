@@ -860,14 +860,6 @@ bool media_audio_track(const std::string& path, int track, const std::string& ou
     error = "the audio file could not be saved";
     return false;
   }
-  // The folder is a cache: a copy nobody opened for a week goes, so it never grows without end.
-  const auto week_ago = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24 * 7);
-  for (const auto& entry : std::filesystem::directory_iterator(target.parent_path(), fs_error)) {
-    std::error_code entry_error;
-    if (entry.path().extension() == ".m4a" && entry.last_write_time(entry_error) < week_ago && !entry_error) {
-      std::filesystem::remove(entry.path(), entry_error);
-    }
-  }
   return true;
 }
 

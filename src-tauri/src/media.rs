@@ -316,24 +316,53 @@ fn allowed_media_read(flag: &str) -> bool {
     ["--media-info", "--media-peaks", "--media-keyframes", "--media-thumb", "--media-probe", "--media-audio"].contains(&flag)
 }
 
+fn audio_cache_name(path: &Path) -> bool {
+    let Some(name) = path.file_stem().and_then(|s| s.to_str()) else { return false };
+    let Some((key, track)) = name.split_once('-') else { return false };
+    path.extension().and_then(|s| s.to_str()) == Some("m4a")
+        && key.len() == 8 && key.bytes().all(|b| b.is_ascii_hexdigit())
+        && track.parse::<u32>().is_ok()
+}
+
+fn validate_media_read(data_root: &Path, args: &[String]) -> Result<(), String> {
+    let invalid = || "invalid media probe arguments".to_string();
+    let Some(flag) = args.first().map(String::as_str) else { return Err(invalid()) };
+    let Some(input) = args.get(1) else { return Err(invalid()) };
+    if !is_allowed_to_read(data_root, Path::new(input)) {
+        return Err("that file is outside the BuffrX folders".into());
+    }
+    match flag {
+        "--media-info" | "--media-keyframes" | "--media-probe" if args.len() == 2 => Ok(()),
+        "--media-peaks" if (2..=4).contains(&args.len()) && args.get(2).map_or(true, |v| v.parse::<u32>().is_ok())
+          && args.get(3).map_or(true, |v| v == "raw") => Ok(()),
+        "--media-audio" if args.len() == 4 && args[2].parse::<u32>().is_ok() => {
+            let target = Path::new(&args[3]);
+            let cache = data_root.join("cache").join("audio");
+            if !audio_cache_name(target) || !within(data_root, &cache) || !within(&cache, target)
+                || normalised(&cache) != target.parent().and_then(normalised) {
+                return Err("the audio output must be in the BuffrX audio cache".into());
+            }
+            Ok(())
+        }
+        "--media-thumb" if (3..=4).contains(&args.len()) => {
+            let target = Path::new(&args[2]);
+            if !is_allowed(data_root, target)
+                || !matches!(target.extension().and_then(|e| e.to_str()), Some("jpg" | "jpeg"))
+                || !args.get(3).map_or(true, |v| v.parse::<u32>().is_ok()) {
+                return Err(invalid());
+            }
+            Ok(())
+        }
+        _ => Err(invalid()),
+    }
+}
+
 pub fn run(data_root: &Path, exports: &Exports, args: Vec<String>, id: Option<String>) -> Result<String, String> {
     let Some(flag) = args.first() else { return Err("nothing to run".into()) };
     if !allowed_media_read(flag) {
         return Err(format!("{flag} is not something the editor may run"));
     }
-    for arg in args.iter().skip(1) {
-        // A flag is never a file: an argument that is another switch could turn a read-only probe
-        // into a second engine run (`--show` and the like).
-        if arg.starts_with("--") {
-            return Err(format!("{arg} is not a file"));
-        }
-        // A drive-relative `C:foo` names a path on C: without a slash, and would be read from wherever
-        // the process looks; anything with a colon is refused as a path that cannot be checked.
-        let looks_like_path = arg.contains('\\') || arg.contains('/') || arg.contains(':');
-        if looks_like_path && !is_allowed_to_read(data_root, Path::new(arg)) {
-            return Err("that file is outside the BuffrX folders".into());
-        }
-    }
+    validate_media_read(data_root, &args)?;
     let mut child = engine_command()
         .args(&args)
         .stdout(std::process::Stdio::piped())
@@ -379,7 +408,28 @@ pub fn run(data_root: &Path, exports: &Exports, args: Vec<String>, id: Option<St
         end_read(exports, &name, &held);
     }
     match outcome {
-        Ok(text) => Ok(text),
+        Ok(text) => {
+            if flag == "--media-audio" && serde_json::from_str::<Value>(&text).ok()
+                .and_then(|v| v.get("ok").and_then(Value::as_bool)) == Some(true) {
+                let target = Path::new(&args[3]);
+                if let Some(cache) = target.parent() {
+                    if let Ok(entries) = std::fs::read_dir(cache) {
+                        for entry in entries.flatten() {
+                            let path = entry.path();
+                            if path == target || !audio_cache_name(&path) { continue; }
+                            if let Ok(meta) = entry.metadata() {
+                                if entry.file_type().map_or(false, |kind| kind.is_file())
+                                    && meta.modified().ok().and_then(|at| at.elapsed().ok())
+                                        .map_or(false, |age| age > std::time::Duration::from_secs(7 * 86400)) {
+                                    let _ = std::fs::remove_file(path);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(text)
+        },
         Err(_) => Err("the media probe did not finish in time".into()),
     }
 }
@@ -1019,6 +1069,21 @@ mod tests {
         assert_eq!(std::fs::read(cache.join("important.mp4")).unwrap(), b"keep");
         std::fs::remove_file(cache.join("important.mp4")).unwrap();
         std::fs::remove_dir(cache).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn media_audio_output_is_confined_to_its_cache() {
+        let root = std::env::temp_dir().join(format!("buffrx-audio-output-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let input = root.join("clip.mp4");
+        let cache = root.join("cache").join("audio");
+        let command = |output: &Path| vec!["--media-audio".into(), input.to_string_lossy().into_owned(),
+                                           "0".into(), output.to_string_lossy().into_owned()];
+        assert!(validate_media_read(&root, &command(&cache.join("deadbeef-0.m4a"))).is_ok());
+        assert!(validate_media_read(&root, &command(&root.join("config.json"))).is_err());
+        assert!(validate_media_read(&root, &command(&cache.join("unrelated.m4a"))).is_err());
+        assert!(validate_media_read(&root, &command(Path::new("relative.m4a"))).is_err());
         std::fs::remove_dir(root).unwrap();
     }
 
