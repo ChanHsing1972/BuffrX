@@ -3030,6 +3030,18 @@ void ObsHost::poll_timeline(uint32_t now, const TimelineFacts& facts) {
     std::string session_id, marker_error;
     SessionMarker marker;
     const std::string label = named_target ? target : media_folder_name(facts.game_exe);
+    if (!initial && timeline_game_exe_.empty()) {
+      std::lock_guard<std::mutex> lock(recording_mutex_);
+      const auto marked = std::find_if(session_.markers.rbegin(), session_.markers.rend(), [](const SessionMarker& item) {
+        return item.kind == "game";
+      });
+      // A named window can be known at the start, before detection supplies its process name.
+      if (marked != session_.markers.rend() && marked->label == label) {
+        timeline_game_exe_ = facts.game_exe;
+        timeline_game_marker_retry_ = 0;
+        return;
+      }
+    }
     bool written = false;
     if (initial) {
       // The first game's marker belongs to the session start, even before its first complete frame.
