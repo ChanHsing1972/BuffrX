@@ -25,6 +25,8 @@ class UiShell {
 public:
   virtual ~UiShell() = default;
   virtual void minimise() = 0;
+  virtual void toggle_maximise() = 0;
+  virtual bool maximised() const = 0;
   virtual void close_window() = 0;                 // the panel hides to the tray; the tray panel closes
   virtual void show(const std::string& view) = 0;  // "main" | "tray" | "compact" (the quick panel)
   virtual void no_drag(ImVec2 min, ImVec2 max) = 0;  // a titlebar control the window must not drag on

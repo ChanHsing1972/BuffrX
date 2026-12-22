@@ -645,7 +645,7 @@ void titlebar(ViewEnv& env, const std::string& title, const std::function<void()
 
   // The buttons sit at the right: measure by drawing them right-to-left into a group placed there.
   const float button = px(28), gap = px(2);
-  const int fixed = 2;
+  const int fixed = 3;
   ImGuiStorage* storage = ImGui::GetStateStorage();
   const ImGuiID extra_id = ImGui::GetID("##bar_extra_width");
   const float extra = storage->GetFloat(extra_id, 0);
@@ -664,6 +664,9 @@ void titlebar(ViewEnv& env, const std::string& title, const std::function<void()
   ImGui::Dummy(ImVec2(px(13), button));
   ImGui::SameLine();
   if (bar_button(env, "##min", "minus", "Minimise")) env.shell.minimise();
+  ImGui::SameLine();
+  if (bar_button(env, "##max", env.shell.maximised() ? "restore" : "square",
+                 env.shell.maximised() ? "Restore" : "Maximise")) env.shell.toggle_maximise();
   ImGui::SameLine();
   if (icon_button("##close", "close", "Close", false, 28, 15, true)) env.shell.close_window();
   env.shell.no_drag(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());

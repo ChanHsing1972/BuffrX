@@ -54,11 +54,8 @@ inline float quick_design(long pixels, float scale) { return scale > 0 ? std::ro
 
 // The main panel opens at this design size; its own floor and ceiling hold the resize, and the work area always wins.
 constexpr float kPanelWidth = 1035, kPanelHeight = 840;
-// The floor is the smallest width that keeps the deck and a usable library side by side; it does not
-// follow the default down, or the panes would have to break.
-constexpr float kPanelMinWidth = 1035, kPanelMinHeight = 840;
-// The expanded panel's height is locked (max = min): the deck then has no spare height to leave a gap; the editor can grow taller.
-constexpr float kPanelMaxWidth = 1316, kPanelMaxHeight = 840, kEditorMaxHeight = 1200;
+// Keep the deck and library usable side by side; both can scroll vertically in smaller windows.
+constexpr float kPanelMinWidth = 760, kPanelMinHeight = 560;
 constexpr float kMixerTrackHeight = 96;
 
 // Keep the complete panel in the monitor's work area, even when the chosen scale cannot fit there.
@@ -84,12 +81,12 @@ inline long editor_resize_inset(float scale, long width, long height) {
 
 // The panel's limits in pixels at `scale`. A work area smaller than the floor is both the floor and the ceiling:
 // the panel fills it and scrolls inside, rather than growing off the screen.
-inline PanelLimits panel_limits(float scale, long work_width, long work_height, bool editor = false) {
+inline PanelLimits panel_limits(float scale, long work_width, long work_height, bool /*editor*/ = false) {
   PanelLimits limits;
   limits.min_width = std::min(std::lround(kPanelMinWidth * scale), work_width);
   limits.min_height = std::min(std::lround(kPanelMinHeight * scale), work_height);
-  limits.max_width = std::clamp(std::lround(kPanelMaxWidth * scale), limits.min_width, work_width);
-  limits.max_height = std::clamp(std::lround((editor ? kEditorMaxHeight : kPanelMaxHeight) * scale), limits.min_height, work_height);
+  limits.max_width = work_width;
+  limits.max_height = work_height;
   return limits;
 }
 

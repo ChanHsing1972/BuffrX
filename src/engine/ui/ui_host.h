@@ -95,6 +95,8 @@ public:
 
   // UiShell
   void minimise() override;
+  void toggle_maximise() override;
+  bool maximised() const override;
   void close_window() override;
   void show(const std::string& view) override;
   void no_drag(ImVec2 min, ImVec2 max) override;

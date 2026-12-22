@@ -666,12 +666,12 @@ fn run_timeline(launch: Launch) {
                 .title(if interface_is_chinese() { "BuffrX 时间轴" } else { "BuffrX Timeline" })
                 .inner_size(1440.0, 900.0)
                 // The slide preview: no frame, no shadow (an undecorated window keeps 8 white pixels around the page),
-                // always above the game, out of the taskbar. Created hidden; timeline_window shows it where it belongs.
+                // ordinary z-order and taskbar entry. Created hidden; timeline_window places it on the game's monitor.
                 .decorations(false)
                 .shadow(false)
                 .resizable(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
+                .always_on_top(false)
+                .skip_taskbar(false)
                 .focused(false)
                 .theme(Some(tauri::Theme::Dark))
                 // Transparent: the page paints a blurred copy of the screen behind it (timeline_backdrop).

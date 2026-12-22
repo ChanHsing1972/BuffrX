@@ -66,6 +66,8 @@
   {"starting", "正在启动"},
   {"connecting", "正在连接"},
   {"Minimise", "最小化"},
+  {"Maximise", "最大化"},
+  {"Restore", "还原窗口"},
 
   // ---------------------------------------------------------------- links, copies and card menus
   {"Link not copied", "链接未复制"},

@@ -24,6 +24,7 @@ const std::map<std::string, std::string>& icon_table() {
       {"feather", "M20 4C11 4 6 9 6 16v4M6 20l8-8M14 12h5M12 9h5"},
       {"pin", "M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v6"},
       {"square", "M6 6h12v12H6z"},
+      {"restore", "M6 9h9v9H6zM9 9V6h9v9h-3"},
       {"close", "M6 6l12 12M18 6 6 18"},
       {"compact", "M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"},
       {"expand", "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"},

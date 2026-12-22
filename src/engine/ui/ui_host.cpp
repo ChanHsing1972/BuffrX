@@ -514,8 +514,7 @@ UiWindow* UiHost::open_window(bool tray) {
       const int x = work.left + (work.right - work.left - width) / 2, y = work.top + (work.bottom - work.top - height) / 2;
       rect = RECT{x, y, x + width, y + height};
     }
-    // No maximize box: the panel has its own size ceiling, not a full-screen state.
-    style = WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX;
+    style = WS_OVERLAPPEDWINDOW;
     // No GDI copy of the window: the swap chain is the only surface, so a drag moves one surface instead of two.
     ex_style = WS_EX_APPWINDOW | (diag_flag("BUFFRX_UI_BLT") ? 0 : WS_EX_NOREDIRECTIONBITMAP);
   }
@@ -1199,8 +1198,7 @@ void UiHost::show_panel() {
   }
   // A panel hidden while the display changed (a resolution, a scale, a monitor undocked) is fitted to its
   // work area and its own limits before it appears again, so it can never come back larger than allowed.
-  if (IsZoomed(main_->hwnd)) ShowWindow(main_->hwnd, SW_RESTORE);
-  {
+  if (!IsZoomed(main_->hwnd)) {
     RECT current{};
     GetWindowRect(main_->hwnd, &current);
     const RECT placed = panel_place(work_area_for(main_->hwnd), main_->scale, current, true);
@@ -1351,6 +1349,15 @@ bool UiHost::foreground_is_ours() const {
 
 void UiHost::minimise() {
   if (drawing_ && !drawing_->tray) ShowWindow(drawing_->hwnd, SW_MINIMIZE);
+}
+
+bool UiHost::maximised() const {
+  return drawing_ && !drawing_->tray && IsZoomed(drawing_->hwnd);
+}
+
+void UiHost::toggle_maximise() {
+  if (drawing_ && !drawing_->tray)
+    PostMessageW(drawing_->hwnd, WM_SYSCOMMAND, maximised() ? SC_RESTORE : SC_MAXIMIZE, 0);
 }
 
 void UiHost::cancel_recorder() {
@@ -2158,6 +2165,7 @@ void UiHost::frame() {
     panel_.deck_pad = 0;
     panel_.deck_pad_seen = -1;
     panel_.deck_fill_ready = false;
+    if (!window->tray && IsZoomed(window->hwnd)) { changed = true; continue; }
     const RECT placed = window->tray ? tray_place(work, next, quick_pos_, quick_moved_, quick_w_, quick_h_)
                                      : panel_place(work, next, rect, true, editor_mode_);
     if (minimized) {
@@ -2688,8 +2696,7 @@ LRESULT UiHost::handle(UiWindow& window, UINT message, WPARAM wparam, LPARAM lpa
       }
       return 0;
     case WM_NCCALCSIZE:
-      // The whole window is client area. The panel is never maximised: its own size ceiling holds it
-      // below the work area, so there is no special rectangle to apply here.
+      // The whole window is client area. The panel's custom client area also fills the work area when maximised.
       if (wparam) return 0;
       break;
     case WM_NCACTIVATE:
@@ -2742,8 +2749,7 @@ LRESULT UiHost::handle(UiWindow& window, UINT message, WPARAM wparam, LPARAM lpa
       const PanelLimits limits = panel_limits(scale, work.right - work.left, work.bottom - work.top, editor_mode_);
       info->ptMinTrackSize = POINT{limits.min_width, limits.min_height};
       info->ptMaxTrackSize = POINT{limits.max_width, limits.max_height};
-      // No maximise: a maximise request lands on the ceiling, not on the screen.
-      info->ptMaxSize = info->ptMaxTrackSize;
+      info->ptMaxSize = POINT{work.right - work.left, work.bottom - work.top};
       MONITORINFO monitor{};
       monitor.cbSize = sizeof(monitor);
       if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
@@ -2773,8 +2779,8 @@ LRESULT UiHost::handle(UiWindow& window, UINT message, WPARAM wparam, LPARAM lpa
       }
       break;
     case WM_NCLBUTTONDBLCLK:
-      // A double click on an edge or the header would maximize the panel. It may only be resized by dragging.
-      return 0;
+      if (window.tray) return 0;
+      break;
     case WM_SIZE:
       if (editor_mode_ && !window.tray) size_editor();
       if (window.surface && wparam != SIZE_MINIMIZED) {
@@ -3010,9 +3016,7 @@ LRESULT UiHost::handle(UiWindow& window, UINT message, WPARAM wparam, LPARAM lpa
       break;
     case WM_SYSCOMMAND:
       if ((wparam & 0xFFF0) == SC_KEYMENU) return 0;  // no menu: Alt must never steal focus
-      // The panel is resized only by dragging an edge; a maximise from the system menu, Win+Up or the
-      // taskbar lands on its ceiling (WM_GETMINMAXINFO) instead of the screen.
-      if ((wparam & 0xFFF0) == SC_MAXIMIZE) return 0;
+      if (window.tray && (wparam & 0xFFF0) == SC_MAXIMIZE) return 0;
       if (window.tray && (wparam & 0xFFF0) == SC_MINIMIZE) return 0;  // a widget, not a window
       break;
     case WM_KEYDOWN:

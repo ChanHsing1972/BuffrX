@@ -47,8 +47,7 @@ struct MonitorInfo {
     flags: u32,
 }
 
-/// Takes the window whose handle this is and makes it the Timeline preview: no frame, no taskbar
-/// entry, always on top, interactive, above the game it was opened over, and invisible to capture.
+/// Takes the window whose handle this is and makes it the Timeline preview: a frameless ordinary window, interactive and excluded from capture.
 ///
 /// Called once, right after the window is created (still hidden), from the app's setup. The page owns
 /// the short entrance animation, so opening the window does not block WebView's event loop.
@@ -66,23 +65,23 @@ pub fn apply_preview_window(hwnd: isize) {
         const WS_THICKFRAME: isize = 0x0004_0000;
         const WS_SYSMENU: isize = 0x0008_0000;
         const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+        const WS_EX_APPWINDOW: isize = 0x0004_0000;
         const WS_EX_NOACTIVATE: isize = 0x0800_0000;
         const SWP_NOSIZE: u32 = 0x0001;
         const SWP_NOMOVE: u32 = 0x0002;
         const SWP_NOZORDER: u32 = 0x0004;
         const SWP_NOACTIVATE: u32 = 0x0010;
         const SWP_FRAMECHANGED: u32 = 0x0020;
-        const HWND_TOPMOST: isize = -1;
+        const HWND_NOTOPMOST: isize = -2;
 
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU));
-        // A tool window keeps it out of Alt+Tab and off the taskbar. NOACTIVATE is cleared rather than
-        // added: the preview is meant to be used, so the game's keys must be able to reach it.
+        // Allow the timeline to participate in Alt+Tab and the taskbar like other windows.
         let extended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (extended | WS_EX_TOOLWINDOW) & !WS_EX_NOACTIVATE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (extended | WS_EX_APPWINDOW) & !(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW));
         SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
-        let work = work_rect();
+        let work = work_rect(GetForegroundWindow());
         let bounds = preview_bounds(work);
         log(&format!(
             "timeline window: work {}x{} at ({}, {}), preview {}x{} at ({}, {})",
@@ -97,10 +96,10 @@ pub fn apply_preview_window(hwnd: isize) {
         let excluded = !capturable && SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0;
         log(&format!("timeline window: display affinity excluded={excluded}"));
 
-        // Placed and topmost but NOT shown: a window shown before its page has painted flashes whatever the browser has at that
+        // Placed without showing: a window shown before its page has painted flashes whatever the browser has at that
         // moment (a pale bar at the top for a few frames). The page calls `timeline_ready` once it can paint its first frame, and
         // `reveal` shows it then; a page that never answers is shown after 3 s, so a broken page is never an invisible process.
-        SetWindowPos(hwnd, HWND_TOPMOST, bounds.x, bounds.y, bounds.width, bounds.height, SWP_NOACTIVATE);
+        SetWindowPos(hwnd, HWND_NOTOPMOST, bounds.x, bounds.y, bounds.width, bounds.height, SWP_NOACTIVATE);
         // Layered at alpha 0: the window can be shown the moment the page runs (so the page has frames to paint with) without a pixel
         // of it reaching the screen. It is faded in by fade_in when the page's arrival starts. Everything a half-ready window
         // draws (a pale Windows title bar from the window's own surface, caught in a frame capture) is behind that alpha.
@@ -276,7 +275,7 @@ fn capture_backdrop() -> Option<String> {
     const HALFTONE: i32 = 4;
     const SRCCOPY: u32 = 0x00CC_0020;
     unsafe {
-        let work = work_rect();
+        let work = work_rect(GetForegroundWindow());
         if work.width <= 0 || work.height <= 0 {
             return None;
         }
@@ -375,7 +374,7 @@ pub fn set_preview_height(hwnd: isize, height: Option<i32>) {
     const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
     unsafe {
-        let bounds = preview_bounds(work_rect());
+        let bounds = preview_bounds(work_rect(hwnd));
         let h = height.map(|h| h.clamp(1, bounds.height.max(1))).unwrap_or(bounds.height);
         SetWindowPos(hwnd, 0, bounds.x, bounds.y, bounds.width, h, SWP_NOACTIVATE | SWP_NOZORDER);
     }
@@ -384,11 +383,10 @@ pub fn set_preview_height(hwnd: isize, height: Option<i32>) {
 /// The work rect (the monitor's rectangle without the taskbar) of the monitor the foreground window is
 /// on, else of the primary monitor, else the whole primary screen.
 #[cfg(windows)]
-unsafe fn work_rect() -> Rect {
+unsafe fn work_rect(window: isize) -> Rect {
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
-    let foreground = GetForegroundWindow();
     let mut info = MonitorInfo { size: std::mem::size_of::<MonitorInfo>() as u32, ..Default::default() };
-    let monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST);
+    let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
     if monitor != 0 && GetMonitorInfoW(monitor, &mut info) != 0 {
         let work = info.work;
         return Rect { x: work.left, y: work.top, width: work.right - work.left, height: work.bottom - work.top };

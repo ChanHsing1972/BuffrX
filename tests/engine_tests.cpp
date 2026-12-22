@@ -11823,8 +11823,8 @@ void test_quick_panel_size() {
 void test_panel_size() {
   using namespace bx::ui;
   const PanelLimits roomy = panel_limits(1.2f, 2560, 2000);
-  check(roomy.min_width == 1242 && roomy.min_height == 1008,
-        "the measured expanded window is the default-scale minimum");
+  check(roomy.min_width < 1242 && roomy.min_height < 1008,
+        "the main window can shrink below its default size");
   check(std::abs(panel_scale_to_fit(1.2f, 1242, 1008) - 1.2f) < 0.001f,
         "the measured window keeps its full scale");
   check(panel_scale_to_fit(1.8f, 1366, 768) <= 768.0f / kPanelMinHeight + 0.001f,
@@ -11835,15 +11835,12 @@ void test_panel_size() {
   check(roomy.min_width == std::lround(kPanelMinWidth * 1.2f) &&
             roomy.min_height == std::lround(kPanelMinHeight * 1.2f),
         "the smallest panel keeps its layout floor");
-  check(roomy.max_width == std::lround(kPanelMaxWidth * 1.2f) &&
-            roomy.max_height == std::lround(kPanelMaxHeight * 1.2f),
-        "the largest panel is its own ceiling");
-  check(roomy.min_height == 1008 && roomy.max_height == 1008 && kPanelMaxHeight == 840,
-        "the expanded panel's height is locked");
-  check(roomy.max_width == 1579, "the expanded panel's width ceiling grows by 10 percent");
+  check(roomy.max_width == 2560 && roomy.max_height == 2000,
+        "the panel can fill the entire work area");
+  check(roomy.max_height > roomy.min_height, "the panel can be resized vertically");
   const PanelLimits editor = panel_limits(1.2f, 2560, 2000, true);
-  check(editor.min_height == 1008 && editor.max_height == 1440,
-        "the embedded editor keeps its existing vertical resize range");
+  check(editor.max_width == 2560 && editor.max_height == 2000,
+        "the embedded editor can also fill the work area");
   const PanelSize opened = panel_size_for(kPanelWidth, kPanelHeight, 1.2f, 2560, 1400);
   check(opened.width == std::lround(kPanelWidth * 1.2f) && opened.height == std::lround(kPanelHeight * 1.2f),
         "the default opens at its design size");
@@ -11867,12 +11864,12 @@ void test_panel_size() {
       const PanelLimits limits = panel_limits(scale, work[0], work[1]);
       ordered = ordered && limits.min_width <= limits.max_width && limits.min_height <= limits.max_height;
       inside = inside && limits.max_width <= work[0] && limits.max_height <= work[1];
-      height_bounded = height_bounded && limits.max_height <= std::lround(kPanelMaxHeight * scale);
+      height_bounded = height_bounded && limits.max_height == work[1];
     }
   }
   check(ordered, "the minimum is never over the maximum, on any scale or work area");
   check(inside, "the panel is never taller or wider than the work area it is on");
-  check(height_bounded, "the panel's height stays bounded at every scale and work-area size");
+  check(height_bounded, "the panel can maximize to the work area at every scale");
 }
 
 void test_interface_scale() {
