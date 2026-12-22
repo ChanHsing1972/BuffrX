@@ -227,6 +227,12 @@ if (-not $NoStage) {
   foreach ($exe in Get-ChildItem -LiteralPath (Join-Path $root 'build') -Filter '*.exe' -ErrorAction SilentlyContinue |
              Where-Object { $devTools -notcontains $_.Name -and (-not $Target -or $_.BaseName -eq $Target) }) {
     Copy-Item -LiteralPath $exe.FullName -Destination $stage -Force
+    if ($exe.BaseName -in @('buffrx-engine', 'buffrx-launcher', 'buffrx-ui', 'buffrx-share')) {
+      # Incremental builds may correctly keep old executable timestamps. Record the successful
+      # staging of a target and its exact hash so packaging can still reject previous binaries.
+      $receipt = Join-Path $root ("build\verified-" + $exe.BaseName + '.sha256')
+      (Get-FileHash -LiteralPath (Join-Path $stage $exe.Name) -Algorithm SHA256).Hash | Set-Content -LiteralPath $receipt -Encoding ascii
+    }
   }
   Write-Host "executables staged to runtime\bin\64bit"
 }

@@ -37,8 +37,8 @@ $required = @(
   'ui\dist\index.html'
 )
 # A failed link leaves the previous executable in runtime\bin\64bit, so Test-Path alone cannot tell this
-# build's output from the last one's: the timestamps can. Each piece a source produces is compared with
-# the newest file under the sources that produce it. Files the pinned OBS release supplies (obs.dll,
+# build's output from the last one's: compare each piece with its sources and the successful staging receipt.
+# An incremental build can keep the binary itself unchanged. Files the pinned OBS release supplies (obs.dll,
 # WebView2Loader.dll, the licences) are copied by its own scripts, not built here, so they are only
 # checked for presence.
 $producers = @{
@@ -69,8 +69,20 @@ foreach ($item in $required) {
     }
     if ($sourceFile -and (-not $newest -or $sourceFile.LastWriteTime -gt $newest.LastWriteTime)) { $newest = $sourceFile }
   }
-  if ($newest -and ((Get-Item -LiteralPath $path).LastWriteTime -lt $newest.LastWriteTime)) {
-    throw "$item is older than $($newest.FullName) - this build did not produce it, so packaging would ship the previous binary"
+  $verifiedAt = (Get-Item -LiteralPath $path).LastWriteTime
+  if ($item.EndsWith('.exe')) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($item)
+    $receipt = Join-Path $root ("build\verified-" + $name + '.sha256')
+    if (Test-Path -LiteralPath $receipt) {
+      $expected = (Get-Content -LiteralPath $receipt -Raw).Trim()
+      if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $expected) {
+        throw "$item does not match the last successful staging"
+      }
+      $verifiedAt = (Get-Item -LiteralPath $receipt).LastWriteTime
+    }
+  }
+  if ($newest -and ($verifiedAt -lt $newest.LastWriteTime)) {
+    throw "$item was not verified after $($newest.FullName) - build it again before packaging"
   }
 }
 

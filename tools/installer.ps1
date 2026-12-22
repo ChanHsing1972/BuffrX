@@ -26,36 +26,50 @@ New-Item -ItemType Directory -Force $files | Out-Null
 
 $innoVersion = '6.7.4'
 $innoUrl = 'https://github.com/jrsoftware/issrc/releases/download/is-' + ($innoVersion -replace '\.', '_') + '/innosetup-' + $innoVersion + '.exe'
-# These hashes were pinned from the staged files after their publisher signatures were verified.
+# Pin the versioned Inno compiler as well as verifying its publisher signature.
 $innoSha = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
 $webviewUrl = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
-$webviewSha = 'cf2f2445fef0c5c14e372045f84998771eeb8bb01d59be4afd00692fa160082e'
+# The Chinese translation is distributed separately from the versioned Inno installer.
+$chineseUrl = 'https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl'
+$chineseSha = '7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278'
+# The Evergreen bootstrapper URL changes its binary over time. Verify the Microsoft publisher
+# signature and record the received hash for the build, instead of pinning a moving URL.
 
-function Get-PinnedFile {
+function Get-InstallerFile {
   param([string]$Name, [string]$Url, [string]$Sha256, [string]$Publisher)
+  if (-not $Sha256 -and -not $Publisher) { throw "A dependency must have a hash or publisher pin: $Name" }
   $file = Join-Path $files $Name
   $pin = "$file.sha256"
   if (Test-Path $file) {
     $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actual -ne $Sha256) { throw "$Name hash mismatch: expected $Sha256 got $actual" }
-    $signature = Get-AuthenticodeSignature -LiteralPath $file
-    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike "CN=$Publisher,*") {
-      throw "$Name does not have a valid signature from $Publisher"
+    if ($Sha256 -and $actual -ne $Sha256) { throw "$Name hash mismatch: expected $Sha256 got $actual" }
+    if (-not $Sha256 -and (Test-Path -LiteralPath $pin) -and (Get-Content -LiteralPath $pin -Raw).Trim() -ne $actual) {
+      throw "$Name cached hash mismatch"
     }
+    if ($Publisher) {
+      $signature = Get-AuthenticodeSignature -LiteralPath $file
+      if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike "CN=$Publisher,*") {
+        throw "$Name does not have a valid signature from $Publisher"
+      }
+    }
+    Set-Content -LiteralPath $pin -Value $actual -NoNewline
+    Write-Host "$Name sha256:$actual"
     return $file
   }
   $partial = "$file.partial"
   & curl.exe -fL --retry 3 --silent --show-error $Url -o $partial
   if ($LASTEXITCODE -ne 0) { throw "download failed: $Url" }
   $actual = (Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash.ToLowerInvariant()
-  if ($actual -ne $Sha256) {
+  if ($Sha256 -and $actual -ne $Sha256) {
     Remove-Item -LiteralPath $partial -Force
     throw "$Name hash mismatch: expected $Sha256 got $actual"
   }
-  $signature = Get-AuthenticodeSignature -LiteralPath $partial
-  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike "CN=$Publisher,*") {
-    Remove-Item -LiteralPath $partial -Force
-    throw "$Name does not have a valid signature from $Publisher"
+  if ($Publisher) {
+    $signature = Get-AuthenticodeSignature -LiteralPath $partial
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike "CN=$Publisher,*") {
+      Remove-Item -LiteralPath $partial -Force
+      throw "$Name does not have a valid signature from $Publisher"
+    }
   }
   Move-Item -LiteralPath $partial -Destination $file -Force
   Set-Content -LiteralPath $pin -Value $actual -NoNewline
@@ -67,7 +81,7 @@ function Get-PinnedFile {
 # stager supports it; the compiler is the only thing kept.
 $iscc = Join-Path $work ('innosetup-' + $innoVersion + '\ISCC.exe')
 if (-not (Test-Path $iscc)) {
-  $setup = Get-PinnedFile -Name ('innosetup-' + $innoVersion + '.exe') -Url $innoUrl -Sha256 $innoSha -Publisher 'Pyrsys B.V.'
+  $setup = Get-InstallerFile -Name ('innosetup-' + $innoVersion + '.exe') -Url $innoUrl -Sha256 $innoSha -Publisher 'Pyrsys B.V.'
   $dest = Join-Path $work ('innosetup-' + $innoVersion)
   New-Item -ItemType Directory -Force $dest | Out-Null
   $proc = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/PORTABLE=1', ('/DIR="' + $dest + '"') -PassThru -Wait
@@ -78,7 +92,9 @@ $compilerSignature = Get-AuthenticodeSignature -LiteralPath $iscc
 if ($compilerSignature.Status -ne 'Valid' -or $compilerSignature.SignerCertificate.Subject -notlike 'CN=Pyrsys B.V.,*') {
   throw 'the staged Inno compiler does not have a valid Pyrsys signature'
 }
-# CI and the installer tests only need the compiler.
+$chinese = Get-InstallerFile -Name 'ChineseSimplified.isl' -Url $chineseUrl -Sha256 $chineseSha
+Copy-Item -LiteralPath $chinese -Destination (Join-Path (Split-Path $iscc) 'Languages\ChineseSimplified.isl') -Force
+# CI and the installer tests only need the compiler and its language files.
 if ($StageToolsOnly) { return }
 
 $src = Join-Path $root (Join-Path $OutDir ('BuffrX-' + $Version))
@@ -106,7 +122,7 @@ try {
   Remove-Item -LiteralPath $checkRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-$webview = Get-PinnedFile -Name 'MicrosoftEdgeWebView2Setup.exe' -Url $webviewUrl -Sha256 $webviewSha -Publisher 'Microsoft Corporation'
+$webview = Get-InstallerFile -Name 'MicrosoftEdgeWebView2Setup.exe' -Url $webviewUrl -Publisher 'Microsoft Corporation'
 
 # The wizard wears the product: art is redrawn every build so it can never drift from the mark or palette.
 & (Join-Path $PSScriptRoot 'make-installer-art.ps1') | Out-Host
