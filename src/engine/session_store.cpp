@@ -112,7 +112,26 @@ bool path_inside(const std::string& path, const std::string& root) {
     start = end + 1;
   }
   if (rhs.back() != '\\') rhs.push_back('\\');
-  return lhs.compare(0, rhs.size(), rhs) == 0;
+  if (lhs.compare(0, rhs.size(), rhs) != 0) return false;
+  auto safe_component = [](const std::string& name) {
+    const DWORD attr = GetFileAttributesA(name.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES) return (attr & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+    const DWORD code = GetLastError();
+    return code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND;
+  };
+  if (!safe_component(root)) return false;
+  // Check the actual spelling, including each nested directory. Windows follows a junction even
+  // when a string prefix is inside the library.
+  for (size_t end = rhs.size();;) {
+    const size_t start = end;
+    end = path.find_first_of("\\/", end);
+    const std::string component = path.substr(start, end == std::string::npos ? end : end - start);
+    if (component.empty() || component.back() == '.' || component.back() == ' ' ||
+        component.find(':') != std::string::npos || !safe_component(path.substr(0, end))) return false;
+    if (end == std::string::npos) break;
+    ++end;
+  }
+  return true;
 }
 
 // The same file spelled two ways. The splitter reports a file with backslashes, a directory walk joins its names onto whatever the sessions
@@ -343,7 +362,8 @@ bool json_to_entry(const Json& json, SessionEntry& out) {
 
 bool write_index(const SessionEntry& entry, std::string& error) {
   // Compact: the index is rewritten with every chunk (about every 8 s), and nobody reads it by eye.
-  if (!write_text(session_index_path(entry.id), entry_to_json(entry).dump())) {
+  if (!session_id_is_safe(entry.id) || !path_inside(session_index_path(entry.id), root_now()) ||
+      !write_text(session_index_path(entry.id), entry_to_json(entry).dump())) {
     error = "could not write the session index";
     BX_LOG_WARN("session index write failed for %s", entry.id.c_str());
     return false;
@@ -435,8 +455,9 @@ void session_store_init(const std::string& sessions_root) {
 std::string session_store_root() { return root_now(); }
 
 bool session_id_is_safe(const std::string& id) {
-  if (id.empty() || id == "." || id == "..") return false;
+  if (id.empty() || id.back() == '.' || id.back() == ' ') return false;
   for (char character : id) {
+    if (static_cast<unsigned char>(character) < 32) return false;
     switch (character) {
       case '\\':
       case '/':
@@ -462,6 +483,7 @@ std::string session_writer_state_path(const std::string& id) { return writer_sta
 void session_thumbs_remove(const std::string& id, const std::string& prefix) {
   if (!session_id_is_safe(id)) return;
   const std::string directory = session_thumbs_dir(id);
+  if (!path_inside(directory, root_now())) return;
   WIN32_FIND_DATAA found{};
   HANDLE search = FindFirstFileA((directory + "\\*").c_str(), &found);
   if (search == INVALID_HANDLE_VALUE) return;
@@ -520,7 +542,9 @@ bool session_store_append_chunk(SessionEntry& entry, const SessionChunk& chunk, 
   // The size is the file's own, the one the store counts and deletes, not a caller's estimate.
   const int64_t measured = file_size(chunk.file);
   if (measured > 0) entry.chunks.back().bytes = measured;
-  return write_index(entry, error);
+  if (write_index(entry, error)) return true;
+  entry.chunks.pop_back();
+  return false;
 }
 
 std::vector<const SessionChunk*> session_visible_chunks(const SessionEntry& entry) {
@@ -722,6 +746,12 @@ bool session_store_load_one(const std::string& id, SessionEntry& out, std::strin
   // The read and the decision it leads to are one step, held against the writer: an index read here and
   // then rewritten from stale text would drop the chunk a worker published in between.
   std::lock_guard<std::recursive_mutex> lock(g_store_mutex);
+  if (!path_inside(session_index_path(id), root_now()) ||
+      !path_inside(session_media_dir(id), root_now()) || !path_inside(session_thumbs_dir(id), root_now()) ||
+      !path_inside(session_markers_path(id), root_now()) || !path_inside(writer_state_path(id), root_now())) {
+    error = "refusing to read a session through an unsafe path";
+    return false;
+  }
   std::string text;
   if (!read_text(session_index_path(id), text)) {
     error = "no session index";
@@ -737,10 +767,22 @@ bool session_store_load_one(const std::string& id, SessionEntry& out, std::strin
   // The id in the file builds this session's thumbs and media paths. The folder that was opened is
   // already checked, but the index's own word is what the paths use, so it is checked too: an index that
   // names another folder (or an absolute path) is refused here, the one place every reader goes through.
-  if (!session_id_is_safe(out.id)) {
-    error = "the session index names an unsafe id";
+  if (!session_id_is_safe(out.id) || !same_file(out.id, id)) {
+    error = "the session index names a different or unsafe id";
     BX_LOG_WARN("refusing session index %s: its id is not safe", id.c_str());
     return false;
+  }
+  // If a retention transaction stopped before committing the index, the old index still owns
+  // the renamed chunk. Restore it before any sweep can remove the leftover.
+  const std::string directory = session_directory(out.id);
+  const DirListing listing;
+  for (const SessionChunk& chunk : out.chunks) {
+    const std::string expired = chunk.file + ".expired";
+    if (!listing.exists(chunk.file) && listing.exists(expired) &&
+        path_inside(expired, directory) && path_inside(chunk.file, directory)) {
+      if (!MoveFileExA(expired.c_str(), chunk.file.c_str(), 0))
+        BX_LOG_WARN("could not restore an indexed timeline chunk: %s", chunk.file.c_str());
+    }
   }
   // The sidecar is the newer word on the markers; the chunks are the index's and are never read from it.
   read_markers(out.id, out.markers);
@@ -764,12 +806,17 @@ void remove_chunk_sidecar(const std::string& file) { remove_audio_layout(file); 
 
 // Footage an interrupted retention sweep renamed to "<chunk>.expired" and never deleted: the index no
 // longer names it, so sweeping the media folder is the only thing that finds it.
-void remove_expired_leftovers(const std::string& media) {
+void remove_expired_leftovers(const std::string& media, const SessionEntry* entry = nullptr) {
+  if (!path_inside(media, root_now())) return;
   WIN32_FIND_DATAA leftover{};
   HANDLE search = FindFirstFileA((media + "\\*.expired").c_str(), &leftover);
   if (search == INVALID_HANDLE_VALUE) return;
   do {
-    DeleteFileA(join(media, leftover.cFileName).c_str());
+    const std::string path = join(media, leftover.cFileName);
+    if (entry && std::any_of(entry->chunks.begin(), entry->chunks.end(), [&](const SessionChunk& chunk) {
+          return same_file(chunk.file + ".expired", path);
+        })) continue;
+    DeleteFileA(path.c_str());
   } while (FindNextFileA(search, &leftover) != 0);
   FindClose(search);
 }
@@ -784,11 +831,19 @@ bool session_store_delete(const SessionEntry& entry, std::string& error) {
   }
   const std::string directory = session_directory(entry.id);
   const std::string media = session_media_dir(entry.id);
+  if (!path_inside(directory, root_now()) || !path_inside(media, root_now()) ||
+      !path_inside(session_thumbs_dir(entry.id), root_now())) {
+    error = "refusing to delete a session through an unsafe path";
+    return false;
+  }
   // Only files inside this session's own directory are ever removed, so a tampered index cannot turn
   // a delete into a file shredder.
   for (const SessionChunk& chunk : entry.chunks) {
     if (path_inside(chunk.file, directory)) {
-      DeleteFileA(chunk.file.c_str());
+      if (!DeleteFileA(chunk.file.c_str()) && GetFileAttributesA(chunk.file.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        error = "footage is still open: " + chunk.file;
+        return false;
+      }
       remove_chunk_sidecar(chunk.file);
     }
   }
@@ -817,6 +872,11 @@ bool session_store_drop_chunks(SessionEntry& entry, const std::vector<size_t>& e
   SessionEntry next = entry;
   next.chunks.clear();
   const std::string directory = session_directory(entry.id);
+  if (!session_id_is_safe(entry.id) || !path_inside(directory, root_now())) {
+    error = "refusing to prune a session through an unsafe path";
+    return false;
+  }
+  std::vector<std::string> renamed_files;
   for (size_t index = 0; index < entry.chunks.size(); ++index) {
     if (std::find(expired.begin(), expired.end(), index) != expired.end()) {
       // The file is renamed to "<file>.expired" before the index forgets it, so a crash between the two leaves nothing recovery
@@ -825,22 +885,29 @@ bool session_store_drop_chunks(SessionEntry& entry, const std::vector<size_t>& e
       const std::string& file = entry.chunks[index].file;
       const bool inside = path_inside(file, directory);
       const bool gone = GetFileAttributesA(file.c_str()) == INVALID_FILE_ATTRIBUTES;
-      const bool renamed = inside && !gone && MoveFileExA(file.c_str(), (file + ".expired").c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+      const bool renamed = inside && !gone && MoveFileExA(file.c_str(), (file + ".expired").c_str(), 0) != 0;
+      if (renamed) renamed_files.push_back(file);
       if (inside && !gone && !renamed) {
         next.chunks.push_back(entry.chunks[index]);
         continue;
       }
       // The chunk is going (renamed or already gone): its labels go with it, and a crash between the
       // rename and the delete leaves nothing a later recording could inherit.
-      if (inside) remove_chunk_sidecar(file);
       dropped.push_back(DroppedChunk{entry.id, entry.chunks[index]});
     } else {
       next.chunks.push_back(entry.chunks[index]);
     }
   }
   if (!write_index(next, error)) {
+    for (const std::string& file : renamed_files) {
+      if (!MoveFileExA((file + ".expired").c_str(), file.c_str(), 0))
+        BX_LOG_WARN("could not roll back a timeline chunk rename: %s", file.c_str());
+    }
     dropped.clear();
     return false;
+  }
+  for (const DroppedChunk& item : dropped) {
+    if (path_inside(item.chunk.file, directory)) remove_chunk_sidecar(item.chunk.file);
   }
   entry.chunks.swap(next.chunks);
   return true;
@@ -957,7 +1024,7 @@ bool session_store_prune_timeline(int minutes, int64_t now_wall_ms, std::string&
     if (!open_id.empty() && entry.id == open_id) continue;
     // A crash between a chunk's rename and its delete leaves "<chunk>.expired" that the index no
     // longer names; sweep it before deciding this session's media is empty.
-    if (!writer_is_live(entry.id)) remove_expired_leftovers(session_media_dir(entry.id));
+    if (!writer_is_live(entry.id)) remove_expired_leftovers(session_media_dir(entry.id), &entry);
     // A previously emptied session has no expired chunks to trigger the normal cleanup below. An
     // interrupted session is eligible only after its retention window and after recovery found no media.
     const bool interrupted_expired = interrupted_shell_expired(entry, minutes, now_wall_ms);

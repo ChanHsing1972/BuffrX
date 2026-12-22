@@ -4862,6 +4862,11 @@ void test_session_store() {
   SessionEntry tampered_id_entry;
   check(!bx::session_store_load_one(session.id, tampered_id_entry, error),
         "an index whose own id would leave its folder is refused");
+  tampered_json.set("id", bx::Json(crashed.id));
+  check(bx::write_file_atomic(tampered_index, tampered_json.dump()), "a mismatched session index is staged");
+  check(!bx::session_store_load_one(session.id, tampered_id_entry, error),
+        "a valid id belonging to another session is still refused");
+
   if (FILE* file = std::fopen(tampered_index.c_str(), "wb")) {
     std::fwrite(index_text.bytes.data(), 1, index_text.bytes.size(), file);
     std::fclose(file);
@@ -7795,6 +7800,9 @@ void test_timeline_prune_index_races() {
         "the second sweep reaches the index write of the session it will keep finding");
   const std::string removed_index = root + "\\" + removed.id + "\\index.json";
   std::string delete_error;
+  check(!bx::session_store_delete(removed, delete_error), "an open chunk keeps its session indexed");
+  check(GetFileAttributesA(removed_index.c_str()) != INVALID_FILE_ATTRIBUTES, "the failed delete preserves the index");
+  if (held != INVALID_HANDLE_VALUE) { CloseHandle(held); held = INVALID_HANDLE_VALUE; }
   check(bx::session_store_delete(removed, delete_error), "another route removes the session while the sweep waits");
   check(GetFileAttributesA(removed_index.c_str()) == INVALID_FILE_ATTRIBUTES, "the other route took the index");
   release_again.set_value();

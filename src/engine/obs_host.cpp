@@ -3975,7 +3975,9 @@ void ObsHost::pending_chunk_publish(uint32_t now) {
 void ObsHost::pending_chunk_publish_locked(uint32_t now) {
   const uint64_t now64 = GetTickCount64();
   for (std::ptrdiff_t index = 0; index < static_cast<std::ptrdiff_t>(pending_chunks_.size());) {
-    const PendingChunk& pending = pending_chunks_[static_cast<size_t>(index)];
+    PendingChunk& pending = pending_chunks_[static_cast<size_t>(index)];
+    if (pending.last_attempt_ms && now - pending.last_attempt_ms < 1000) { ++index; continue; }
+    pending.last_attempt_ms = now;
     if (file_writer_closed(pending.chunk.file)) {
       // Automatic lanes collect the names that were on them during this chunk; a program that arrived
       // after the chunk opened is named before the labels are bound to the final bytes. A chunk's span is
@@ -3999,25 +4001,28 @@ void ObsHost::pending_chunk_publish_locked(uint32_t now) {
       SessionEntry* target = &session_;
       if (pending.session_id != session_.id) {
         if (!session_store_load_one(pending.session_id, closed, error)) {
-          BX_LOG_WARN("a chunk was not indexed: %s", error.c_str());
-          pending_chunks_.erase(pending_chunks_.begin() + index);
+          if (!pending.warned) BX_LOG_WARN("a chunk could not be indexed yet: %s", error.c_str());
+          pending.warned = true;
+          ++index;
           continue;
         }
         target = &closed;
       }
       if (!session_store_append_chunk(*target, pending.chunk, error)) {
-        BX_LOG_WARN("a chunk was not indexed: %s", error.c_str());
+        if (!pending.warned) BX_LOG_WARN("a chunk could not be indexed yet: %s", error.c_str());
+        pending.warned = true;
+        ++index;
+        continue;
       } else if (target == &session_) {
         dedupe_note_chunk(session_.id, pending.chunk);
       }
       pending_chunks_.erase(pending_chunks_.begin() + index);
       continue;
     }
-    if (now - pending.since_ms >= kPendingPublishTimeoutMs) {
-      BX_LOG_ERROR("a chunk stayed open for %u ms and is left out of the index: %s", now - pending.since_ms,
-                   pending.chunk.file.c_str());
-      pending_chunks_.erase(pending_chunks_.begin() + index);
-      continue;
+    if (!pending.warned && now - pending.since_ms >= kPendingPublishTimeoutMs) {
+      BX_LOG_WARN("a chunk is still open after %u ms; indexing will retry: %s", now - pending.since_ms,
+                  pending.chunk.file.c_str());
+      pending.warned = true;
     }
     ++index;
   }
