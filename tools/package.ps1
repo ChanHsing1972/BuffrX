@@ -1,6 +1,6 @@
 # Builds the portable BuffrX package from the staged runtime and ui/dist.
 #
-#   powershell -File tools/package.ps1 [-Version 0.6.0] [-OutDir dist]
+#   powershell -File tools/package.ps1 [-Version 0.6.2] [-OutDir dist]
 #
 # The package is not shippable until the smoke test passes *from the staged folder*: a package whose
 # engine cannot start is a broken package, and testing it where it was built proves nothing.
@@ -10,12 +10,17 @@
 # and SHA256SUMS.txt.
 
 param(
-  [string]$Version = '0.6.0',
+  [string]$Version = '',
   [string]$OutDir = 'dist'
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+# Package the version embedded in the executable unless the caller specifies it explicitly.
+$sourceVersion = [regex]::Match((Get-Content -LiteralPath (Join-Path $root 'src\version.h') -Raw), '(?m)^#define BUFFRX_VERSION "(\d+\.\d+\.\d+)"').Groups[1].Value
+if (-not $sourceVersion) { throw 'Could not read the source version' }
+if (-not $Version) { $Version = $sourceVersion }
+if ($Version -ne $sourceVersion) { throw "Requested package version $Version does not match source version $sourceVersion" }
 $runtime = Join-Path $root 'runtime'
 $stage = Join-Path $OutDir "BuffrX-$Version"
 $stageFull = Join-Path $root $stage
@@ -42,8 +47,8 @@ $required = @(
 # WebView2Loader.dll, the licences) are copied by its own scripts, not built here, so they are only
 # checked for presence.
 $producers = @{
-  'runtime\bin\64bit\buffrx-engine.exe'   = @('src\engine', 'src\shared', 'CMakeLists.txt')
-  'runtime\bin\64bit\buffrx-launcher.exe' = @('src\launcher', 'CMakeLists.txt')
+  'runtime\bin\64bit\buffrx-engine.exe'   = @('src\engine', 'src\shared', 'src\version.h', 'CMakeLists.txt')
+  'runtime\bin\64bit\buffrx-launcher.exe' = @('src\launcher', 'src\shared', 'src\version.h', 'CMakeLists.txt')
   'runtime\bin\64bit\buffrx-share.exe'    = @('src-share\src', 'src-share\Cargo.toml', 'src-share\Cargo.lock')
   'runtime\bin\64bit\buffrx-ui.exe'       = @('src-tauri\src', 'src-tauri\Cargo.toml', 'src-tauri\Cargo.lock',
                                              'ui\src', 'ui\index.html', 'ui\timeline.html', 'ui\package.json',

@@ -304,8 +304,12 @@ add_executable(buffrx-launcher src/launcher/main.cpp src/shared/i18n.cpp src/lau
 # to print (its WinMain reports through MessageBox), so it is a GUI binary.
 set_target_properties(buffrx-launcher PROPERTIES WIN32_EXECUTABLE TRUE)
 target_include_directories(buffrx-launcher PRIVATE src-tauri/icons)
-# The icon is a binary the resource compiler reads through the .rc; without this a new icon.ico never reached the exes.
-set_source_files_properties(src/engine/engine.rc src/launcher/launcher.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src-tauri/icons/icon.ico;${CMAKE_SOURCE_DIR}/src/launcher/launcher.manifest")
+# llvm-windres does not report the dependencies it reads through the resource script to Ninja.
+# Version changes must rebuild both Windows resources, even when no C++ source changed.
+set_source_files_properties(src/engine/engine.rc PROPERTIES OBJECT_DEPENDS
+  "${CMAKE_SOURCE_DIR}/src-tauri/icons/icon.ico;${CMAKE_SOURCE_DIR}/src/engine/engine.manifest;${CMAKE_SOURCE_DIR}/src/version.h")
+set_source_files_properties(src/launcher/launcher.rc PROPERTIES OBJECT_DEPENDS
+  "${CMAKE_SOURCE_DIR}/src-tauri/icons/icon.ico;${CMAKE_SOURCE_DIR}/src/launcher/launcher.manifest;${CMAKE_SOURCE_DIR}/src/version.h")
 target_link_libraries(buffrx-launcher PRIVATE user32 shell32)
 # It runs from the package root, where libc++.dll and libunwind.dll are not (they sit in bin\64bit beside
 # the engine), so its C++ runtime is linked in. Only here: it links no libobs (the -static trap in

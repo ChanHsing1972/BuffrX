@@ -1,6 +1,6 @@
 # Builds BuffrX-Setup.exe (Inno Setup 6) from dist\BuffrX-<version>, and the portable zip beside it.
 #
-#   powershell -File tools/installer.ps1 -Version 0.6.0
+#   powershell -File tools/installer.ps1 -Version 0.6.2
 #
 # Inno Setup is pinned and staged into work/toolchain like every other build tool. Nothing here touches
 # the machine outside the repository.
@@ -10,7 +10,7 @@
 # sake; trim from package.ps1 instead.
 
 param(
-  [string]$Version = '0.6.0',
+  [string]$Version = '',
   [string]$OutDir = 'dist',
   [switch]$NoZip,
   [switch]$StageToolsOnly
@@ -20,6 +20,11 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+# Package the version embedded in the executable unless the caller specifies it explicitly.
+$sourceVersion = [regex]::Match((Get-Content -LiteralPath (Join-Path $root 'src\version.h') -Raw), '(?m)^#define BUFFRX_VERSION "(\d+\.\d+\.\d+)"').Groups[1].Value
+if (-not $sourceVersion) { throw 'Could not read the source version' }
+if (-not $Version) { $Version = $sourceVersion }
+if ($Version -ne $sourceVersion) { throw "Requested package version $Version does not match source version $sourceVersion" }
 $work = Join-Path $root 'work\toolchain'
 $files = Join-Path $work 'files'
 New-Item -ItemType Directory -Force $files | Out-Null
