@@ -83,7 +83,22 @@ public:
     std::lock_guard<std::mutex> lock(mutex_);
     max_time_us_ = max_time_us;
     ceiling_bytes_ = ceiling_bytes;
+    normal_ceiling_bytes_ = ceiling_bytes;
+    normal_start_bytes_ = 0;
   }
+
+  // Reduce the live RAM ceiling under system memory pressure without rebuilding the encoder.
+  // Incoming packets evict old footage if the disk cannot keep up.
+  void memory_budget(int64_t bytes) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ceiling_bytes_ = bytes > 0 ? (normal_ceiling_bytes_ > 0 ? std::min(normal_ceiling_bytes_, bytes) : bytes)
+                               : normal_ceiling_bytes_;
+    if (writer_) {
+      start_bytes_ = bytes > 0 ? std::min(normal_start_bytes_, bytes / 2) : normal_start_bytes_;
+      due_ = index_.spill_due(start_bytes_);
+    }
+  }
+
 
   // Turns the Timeline dedupe on: the video keyframes are hashed as they arrive. `other` leaves it off. Before the first packet.
   void configure_dedupe(HashCodec codec) { hash_codec_ = static_cast<int>(codec); }
@@ -99,9 +114,11 @@ public:
     writer_ = std::make_unique<BlockWriter>(*setup.io, setup.block);
     reader_ = std::make_unique<DiskReader>(*setup.io, setup.window_a, setup.window_b);
     start_bytes_ = spill_start_bytes(setup.ram_limit_bytes);
+    normal_start_bytes_ = start_bytes_;
     // A ceiling under two blocks is not one the disk part can work under: RAM passes it before a block is full enough to go out, and the ring would purge
     // footage without ever using the disk. The product's ceiling is never under 64 MiB; this keeps a smaller one from silently shortening the buffer.
     if (ceiling_bytes_ > 0) ceiling_bytes_ = std::max<int64_t>(ceiling_bytes_, 2 * kSpillBlockBytes);
+    normal_ceiling_bytes_ = ceiling_bytes_;
   }
 
   // An encoder swap (plan 008): the packets that follow belong to a new epoch. Packets are never dropped for it; only the clock is looked at.
@@ -612,7 +629,9 @@ private:
   RingIndex index_;
   int64_t max_time_us_ = 0;
   int64_t ceiling_bytes_ = 0;
+  int64_t normal_ceiling_bytes_ = 0;
   int64_t start_bytes_ = 0;
+  int64_t normal_start_bytes_ = 0;
   uint64_t total_bytes_ = 0;
   std::atomic<bool> due_{false};
   std::unique_ptr<BlockWriter> writer_;

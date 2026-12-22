@@ -12259,6 +12259,19 @@ void test_ring_store_model() {
   // the ring's contract: entries are only released once a block flushes, so RAM would pass the ceiling and the ring would
   // purge footage instead of reporting the backstop.
   const int64_t file_bytes = 64 * kMiB, limit = 2 * kMiB, ceiling = 32 * kMiB, max_time_us = 3 * 1000000;
+  {
+    SpillStore pressure;
+    pressure.configure(60 * 1000000, 8 * kMiB);
+    for (int i = 0; i < 12; ++i) pressure.push(spill_packet(true, true, i * 100000, 512 * 1024));
+    check(pressure.info().ram_bytes > 2 * kMiB, "the ring fills under its normal budget");
+    pressure.memory_budget(2 * kMiB);
+    pressure.push(spill_packet(true, true, 1300000, 512 * 1024));
+    check(pressure.info().ram_bytes <= 2 * kMiB, "the next packets respect the reduced memory budget");
+    pressure.memory_budget(0);
+    for (int i = 0; i < 16; ++i) pressure.push(spill_packet(true, true, (i + 14) * 100000, 512 * 1024));
+    check(pressure.info().ram_bytes > 2 * kMiB && pressure.info().ram_bytes <= 8 * kMiB,
+          "the normal budget returns after recovery");
+  }
   constexpr int kSeeds = 40, kSegments = 10, kOpsPerSegment = 500;
   int64_t ops = 0, resets = 0;
   for (int seed = 1; seed <= kSeeds; ++seed) {

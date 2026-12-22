@@ -118,6 +118,7 @@ struct Ring {
   std::atomic<bool> capturing{false};
   std::atomic<bool> stopping{false};
   std::atomic<bool> muxing{false};
+  std::atomic<bool> mux_done{true};
   int64_t stop_ts = 0;
   std::thread mux_thread;
   std::mutex path_mutex;
@@ -1091,7 +1092,11 @@ void start_save(Ring& ring) {
   name.id = ring.save_seq.fetch_add(1) + 1;
   ring.muxing = true;
   const int seconds = ring.save_seconds.exchange(0);
-  ring.mux_thread = std::thread([&ring, name, seconds]() { mux_thread_main(&ring, name, seconds); });
+  ring.mux_done = false;
+  ring.mux_thread = std::thread([&ring, name, seconds]() {
+    mux_thread_main(&ring, name, seconds);
+    ring.mux_done = true;
+  });
 }
 
 // Starts the save that was asked for, unless one is still being written (it then waits for the next packet). The
@@ -1100,7 +1105,7 @@ void start_save(Ring& ring) {
 // ring is saved before a restart throws it away.
 void begin_asked_save(Ring& ring) {
   std::lock_guard<std::mutex> lock(ring.save_mutex);
-  if (!ring.save_ts || ring.muxing) return;
+  if (!ring.save_ts || ring.muxing || !ring.mux_done) return;
   join_mux(ring);
   ring.save_ts = 0;
   start_save(ring);
@@ -1146,6 +1151,7 @@ void save_proc(void* data, calldata_t*) {
 // already the length the person chose. A trim afterwards is then the exception (a keyframe a little early), not the rule.
 void save_seconds_proc(void* data, calldata_t* call) {
   auto* ring = static_cast<Ring*>(data);
+  calldata_set_bool(call, "accepted", false);
   // A swap that failed twice writes the ring out while its output is down (keep_store): the footage is all there.
   if (!ring->active && !keeping(*ring)) return;
   obs_encoder_t* video = obs_output_get_video_encoder(ring->output);
@@ -1156,9 +1162,22 @@ void save_seconds_proc(void* data, calldata_t* call) {
   long long seconds = 0, now = 0;
   calldata_get_int(call, "seconds", &seconds);
   calldata_get_int(call, "now", &now);
-  ring->save_seconds = static_cast<int>(std::clamp<long long>(seconds, 0, 3600));
-  ring->save_ts = static_cast<int64_t>(os_gettime_ns() / 1000ull);
+  {
+    std::lock_guard<std::mutex> lock(ring->save_mutex);
+    if ((!ring->active && !keeping(*ring)) || ring->muxing || !ring->mux_done || ring->save_ts) return;
+    ring->save_seconds = static_cast<int>(std::clamp<long long>(seconds, 0, 3600));
+    ring->save_ts = static_cast<int64_t>(os_gettime_ns() / 1000ull);
+    calldata_set_bool(call, "accepted", true);
+  }
   if (now) begin_asked_save(*ring);
+}
+
+void memory_budget_proc(void* data, calldata_t* call) {
+  auto* ring = static_cast<Ring*>(data);
+  long long mb = 0;
+  calldata_get_int(call, "mb", &mb);
+  ring->store.memory_budget(std::clamp<long long>(mb, 0, 2048) * 1024 * 1024);
+  ring->spill_cv.notify_one();
 }
 
 void last_replay_proc(void* data, calldata_t* call) {
@@ -1276,7 +1295,8 @@ void* ring_create(obs_data_t*, obs_output_t* output) {
   ring->output = output;
   proc_handler_t* procs = obs_output_get_proc_handler(output);
   proc_handler_add(procs, "void save()", save_proc, ring);
-  proc_handler_add(procs, "void save_seconds(int seconds, int now)", save_seconds_proc, ring);
+  proc_handler_add(procs, "void save_seconds(int seconds, int now, out bool accepted)", save_seconds_proc, ring);
+  proc_handler_add(procs, "void memory_budget(int mb)", memory_budget_proc, ring);
   proc_handler_add(procs, "void get_last_replay(out string path)", last_replay_proc, ring);
   proc_handler_add(procs,
                    "void save_result(out int id, out bool finished, out bool ok, out bool partial, out int skipped, "
@@ -1307,6 +1327,7 @@ void ring_destroy(void* data) {
 
 bool ring_start(void* data) {
   auto* ring = static_cast<Ring*>(data);
+  if (!ring->mux_done) return false;  // the watchdog will retry; never join a live save on the engine thread
   if (!obs_output_can_begin_data_capture(ring->output, 0)) return false;
   if (!obs_output_initialize_encoders(ring->output, 0)) return false;
   if (keeping(*ring)) {

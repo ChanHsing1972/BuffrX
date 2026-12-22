@@ -8,6 +8,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -251,7 +252,7 @@ public:
   // A closed chunk is indexed only once its file is final (file_final.h): the output has let go of it,
   // but the muxer's own handle can outlive the stop by a moment, and an index entry for a file that is
   // still being written is a chunk a cut or a playback would fail on. Called from the tick. A file still
-  // held past kPendingPublishTimeoutMs is logged and left out of the index; it is never deleted.
+  // held past kPendingPublishTimeoutMs is logged and retried while the engine runs; it is never deleted.
   void pending_chunk_publish(uint32_t now);
 
   // The dynamic encoder controller (plan 008, encoder_controller.h). The tick reads the counters and, when a rule says so, raises this flag;
@@ -507,6 +508,8 @@ private:
   static constexpr uint32_t kIdleReleaseGraceMs = 15000;
   uint32_t idle_since_ms_ = 0;
   bool game_fallback_ = false;
+  std::map<std::string, uint64_t> hook_retry_after_;
+  bool hook_fallback_pending_ = false;
   std::set<std::string> stalled_hook_exes_;  // keep hooks that froze off their games for the lifetime of the host
   uint32_t capture_created_ms_ = 0;
   static constexpr uint32_t kGameHookGraceMs = 1500;
@@ -732,6 +735,10 @@ private:
   std::atomic<int> last_clip_seconds_{0};
   std::string capacity_path_;
   MemoryWatch memory_watch_;
+  uint32_t last_memory_sample_ms_ = 0;
+  uint32_t memory_recovery_ms_ = 0;
+  bool memory_budget_reduced_ = false;
+  bool memory_budget_recovering_ = false;
   bool spill_wanted_ = false;    // the ring was given a disk part to make; false when the footage fits in RAM or the kill switch is set
   bool spill_noticed_ = false;   // the person was told once that it could not be made
   // Timeline dedupe (obs_host_dedupe.cpp): chunk files stand in for the ring's spill. Off unless BUFFRX_DEDUPE=1 while it is being proved.

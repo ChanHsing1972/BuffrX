@@ -19,6 +19,9 @@ unsigned long libobs_device_lost_at_ms();
 // Whether the buffer, a recording or Timeline is wanted: read by the crash handler, which may not take the engine lock.
 void libobs_set_capture_wanted(bool wanted);
 
+// Relaunch a persistently hung capture only if its crash history and configuration permit it.
+bool recover_hung_capture();
+
 // The latest "settings:" block an encoder logged (AMF, QSV and NVENC write their effective settings at init), for the encoder
 // whose log header contains `encoder_name` (the video encoder's own name, "BuffrX video"). Empty when none was logged. Any thread.
 std::string libobs_encoder_settings_block(const std::string& encoder_name);

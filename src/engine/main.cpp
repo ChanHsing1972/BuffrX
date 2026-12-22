@@ -1647,13 +1647,31 @@ int main(int argc, char** argv) {
   // still stuck, and names who holds the engine lock - a deadlock leaves no other trace, because
   // nothing that is stuck ever gets to write its own line.
   std::atomic<uint32_t> heartbeat{GetTickCount()};
+  std::atomic<uint32_t> engine_progress{GetTickCount()};
   std::atomic<bool> detector_running{true};
   std::thread detector([&] {
     uint32_t reported_at = 0;
+    uint32_t previous_sample = GetTickCount();
+    uint32_t observed_progress = engine_progress.load();
+    uint32_t stalled_since = previous_sample;
+    bool recovery_attempted = false;
     while (detector_running) {
       Sleep(1000);
       const uint32_t beat = heartbeat.load();
-      const uint32_t silent = GetTickCount() - beat;
+      const uint32_t sampled = GetTickCount();
+      const uint32_t silent = sampled - beat;
+      const uint32_t progress = engine_progress.load();
+      // A suspend or a long scheduler pause is not an engine hang. Require continuous observation.
+      if (progress != observed_progress || sampled - previous_sample > 5000) {
+        observed_progress = progress;
+        stalled_since = sampled;
+        recovery_attempted = false;
+      }
+      previous_sample = sampled;
+      if (detector_running && !recovery_attempted && sampled - stalled_since >= 180000) {
+        recovery_attempted = true;
+        recover_hung_capture();
+      }
       if (silent > 4000 && reported_at != beat) {
         reported_at = beat;
         BX_LOG_ERROR("the engine's window thread has not come round for %u ms; the engine lock is %s", silent,
@@ -1804,6 +1822,7 @@ int main(int argc, char** argv) {
         // runtime is safe to use - the handler itself may not touch it.
         report_fault();
       });
+      engine_progress = GetTickCount();
       tick_ms = GetTickCount() - tick_started;
       // Pause on battery, and come back on mains power (it used to stay paused for good).
       const bool battery = config.pause_on_battery && on_battery_power();
@@ -2119,6 +2138,8 @@ int main(int argc, char** argv) {
     }
   }
 
+  detector_running = false;
+  libobs_set_capture_wanted(false);
   BX_LOG_INFO("engine shutting down");
   protocol.stop_update_download();  // The worker's notifier refers to UI objects that are about to be stopped.
   // A clean exit says so: the next start has nothing to warn about and shows no card.

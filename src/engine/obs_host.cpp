@@ -29,6 +29,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <future>
 #include <map>
 #include <mutex>
 #include <set>
@@ -66,6 +67,26 @@
 
 namespace bx {
 namespace {
+
+// The pinned WASAPI plugin queues audio-monitoring resets on OBS's UI task queue. This host has no
+// OBS frontend, so provide the serial task thread libobs expects.
+WorkQueue<std::function<void()>> obs_ui_tasks(64);
+
+void dispatch_obs_ui_task(obs_task_t task, void* param, bool wait) {
+  if (obs_in_task_thread(OBS_TASK_UI)) {
+    task(param);
+    return;
+  }
+  auto done = wait ? std::make_shared<std::promise<void>>() : nullptr;
+  if (!obs_ui_tasks.push([task, param, done] {
+        task(param);
+        if (done) done->set_value();
+      })) {
+    BX_LOG_WARN("an OBS UI task was refused because its queue is full or stopping");
+    return;
+  }
+  if (done) done->get_future().wait();
+}
 
 // The canvas channel each audio source sits on. libobs mixes the audio output from the canvas channels
 // (obs-audio.c sums `root_nodes`, filled only from a canvas's channels), not from the list of audio
@@ -482,6 +503,8 @@ bool ObsHost::start_obs(std::string& error) {
     error = "libobs failed to start";
     return false;
   }
+  obs_ui_tasks.start([](const std::function<void()>& task) { task(); });
+  obs_set_ui_task_handler(dispatch_obs_ui_task);
   register_ring_output();
   // The engine's own process-loopback source. Registered after every obs_startup, because the source
   // tables belong to that startup and are freed by obs_shutdown.
@@ -796,6 +819,11 @@ bool ObsHost::configure_capture(const Config& requested, std::string& error, boo
       stalled_hook_exes_.count(buffrx::hook_exe_of(config.game_title))) {
     window_fallback = true;
   }
+  if (config.capture_mode == "game" && !config.game_title.empty()) {
+    const auto retry = hook_retry_after_.find(buffrx::hook_exe_of(config.game_title));
+    if (retry != hook_retry_after_.end() && GetTickCount64() < retry->second) window_fallback = true;
+  }
+  hook_fallback_pending_ = false;
   // What the display choice means right now. Resolved once, before the old source is touched: a desk with no
   // display refuses the capture and leaves what is running alone, and the resolved index/device (never the
   // saved index) are the ones the source is given.
@@ -1074,7 +1102,14 @@ bool ObsHost::wake_from_deep_idle(std::string& error) {
 }
 
 void ObsHost::check_game_fallback() {
-  if (game_fallback_ || capture_mode_now() != "game" || config_.game_title.empty()) return;
+  if (capture_mode_now() != "game" || config_.game_title.empty()) return;
+  if (game_fallback_) {
+    if (hook_fallback_pending_ && capture_item_ready()) {
+      hook_retry_after_[buffrx::hook_exe_of(config_.game_title)] = GetTickCount64() + 60000;
+      hook_fallback_pending_ = false;
+    }
+    return;
+  }
   if (capture_item_ready()) {
     // The hook works for this game after all: forget its earlier misses (a list of a few games, checked per tick).
     if (!hook_memory_.empty() && buffrx::hook_memory_forget(hook_memory_, buffrx::hook_exe_of(config_.game_title))) {
@@ -1096,6 +1131,8 @@ void ObsHost::check_game_fallback() {
       BX_LOG_WARN("the game source could not be restored either: %s", restore_error.c_str());
     }
     game_fallback_ = true;  // tried once; the next target change resets it
+  } else {
+    hook_fallback_pending_ = true;
   }
 }
 
@@ -2539,6 +2576,7 @@ bool ObsHost::start_buffer(std::string& error) {
     }
   }
   buffer_stopping_ = false;
+  if (replay_saved_) process_saved_replay();
   // A capture source with no frames yet would buffer black; waiting for the first frame is why the
   // engine does not start the output at initialisation.
   if (!capture_source_ready()) {
@@ -2558,6 +2596,7 @@ bool ObsHost::start_buffer(std::string& error) {
 
 void ObsHost::stop_buffer() {
   buffer_intent_ = false;
+  libobs_set_capture_wanted(capture_wanted() || timeline_writer_.load());
   stall_reported_ = false;  // a stop is a new chapter: a start after it is not "restarted after a freeze"
   if (replay_ && obs_output_active(replay_)) {
     obs_output_stop(replay_);
@@ -2565,6 +2604,11 @@ void ObsHost::stop_buffer() {
     buffer_stop_issued_ms_ = GetTickCount();
   }
   buffer_active_ = false;
+  if (!save_queue_.empty()) {
+    save_queue_.clear();
+    BX_LOG_WARN("queued replay requests were cancelled when their buffer stopped");
+    if (on_error) on_error("save", "the clip was not saved because the buffer restarted");
+  }
   // "Not producing frames" describes a running buffer: left behind by a stop it read as a fault on a buffer that is
   // simply off (a pause for games only, or the person's own stop).
   if (last_error_ == "the capture source is not producing frames") last_error_.clear();
@@ -4347,7 +4391,7 @@ void ObsHost::process_save_queue() {
   }
   // One save a second, so a burst of presses cannot stack muxers over one buffer. It is not a naming rule: a save
   // claims its own free name (ring_save.h), so saves inside the same second land side by side.
-  if (GetTickCount() - last_save_tick_ < 1100) return;
+  if (!save_queue_.front().now && GetTickCount() - last_save_tick_ < 1100) return;
   SaveRequest request = save_queue_.front();
   save_queue_.erase(save_queue_.begin());
   last_save_tick_ = GetTickCount();
@@ -4370,8 +4414,10 @@ void ObsHost::process_save_queue() {
   calldata_set_int(&data, "seconds", request.seconds);
   // A salvage from a capture that froze: no packet will come to start the save on, so the ring starts it at once.
   calldata_set_int(&data, "now", request.now ? 1 : 0);
-  bool asked = proc_handler_call(handler, "save_seconds", &data);
-  if (!asked) {
+  const bool supports_seconds = proc_handler_call(handler, "save_seconds", &data);
+  bool asked = false;
+  if (supports_seconds) calldata_get_bool(&data, "accepted", &asked);
+  if (!supports_seconds) {
     calldata_free(&data);
     calldata_init(&data);
     asked = proc_handler_call(handler, "save", &data);
@@ -4646,7 +4692,7 @@ void ObsHost::watchdog() {
   // they just stopped, so the count only runs for a buffer that is meant to be running.
   if (replay_ && buffer_active_ && buffer_intent_) {
     const uint64_t frames = obs_output_get_total_frames(replay_);
-    if (frames == last_tick_frames_ && frames > 0) {
+    if (frames == last_tick_frames_) {
       ++stall_ticks_;
     } else {
       stall_ticks_ = 0;
@@ -4757,7 +4803,7 @@ void ObsHost::watchdog() {
       return;
     }
     // Before the stop below: the restart throws the ring away, and this is the last chance to keep it.
-    salvage_buffer("the capture froze", true);
+    salvage_buffer("the capture froze", false, true);
     stop_buffer();
     // stop_buffer cleared the intent, and this stop is not the person's: it is put back. Without it a stop
     // that had not landed - and a frozen ring only lets go on its next packet, so it never has by now - left
@@ -4856,7 +4902,10 @@ void ObsHost::salvage_buffer(const char* reason, bool wait_for_file, bool at_onc
   if (!wait_for_file && !at_once) return;
   if (!wait_for_file) {
     // Asked for before the caller stops the buffer (a stopped output takes no ask), and not waited for.
-    process_save_queue();
+    if (!save_in_flight_) {
+      std::rotate(save_queue_.begin(), save_queue_.end() - 1, save_queue_.end());
+      process_save_queue();
+    }
     return;
   }
   // The caller is about to stop the output that is writing this file, so the file has to exist first: waiting is
@@ -4877,11 +4926,33 @@ void ObsHost::salvage_buffer(const char* reason, bool wait_for_file, bool at_onc
 
 void ObsHost::tick() {
   if (!initialized_) return;
-  if (memory_watch_.observe(system_free_memory_mb(), buffer_active_, GetTickCount())) {
-    BX_LOG_WARN("memory is nearly full while the buffer runs (%lld MB free)", static_cast<long long>(system_free_memory_mb()));
-    // A machine that runs out while buffering does not fail politely: libobs faults inside the graphics device.
-    // The start says so in a box; a buffer that meets it later says so on a card.
-    if (on_notice) on_notice("Your memory is nearly full", "Close some programs. If memory runs out, buffering may stop.");
+  const uint32_t memory_now = GetTickCount();
+  if (!last_memory_sample_ms_ || memory_now - last_memory_sample_ms_ >= 5000) {
+    last_memory_sample_ms_ = memory_now;
+    const int64_t available = system_free_memory_mb();
+    if (available >= 0 && available < 1536) {
+      memory_budget_reduced_ = true;
+      memory_budget_recovering_ = false;
+    } else if (memory_budget_reduced_) {
+      if (available < 2048) memory_budget_recovering_ = false;
+      else if (!memory_budget_recovering_) {
+        memory_budget_recovering_ = true;
+        memory_recovery_ms_ = memory_now;
+      } else if (memory_now - memory_recovery_ms_ >= 30000) {
+        memory_budget_reduced_ = false;
+        memory_budget_recovering_ = false;
+      }
+    }
+    if (replay_ && buffer_active_) {
+      calldata_t data{};
+      calldata_set_int(&data, "mb", memory_budget_reduced_ ? 128 : 0);
+      proc_handler_call(obs_output_get_proc_handler(replay_), "memory_budget", &data);
+      calldata_free(&data);
+    }
+    if (memory_watch_.observe(available, buffer_active_, memory_now)) {
+      BX_LOG_WARN("memory is nearly full while the buffer runs (%lld MB free)", static_cast<long long>(available));
+      if (on_notice) on_notice("Your memory is nearly full", "Close some programs. If memory runs out, buffering may stop.");
+    }
   }
   // A buffer that needs the disk and cannot have it keeps what memory allows: said once, in words, and in the log with the reason.
   if (!spill_noticed_ && (!spill_problem_.empty() || (spill_wanted_ && buffer_active_))) {
@@ -5685,7 +5756,11 @@ void ObsHost::shutdown() {
   // The dedupe worker may be inside a chunk probe on the media lock, which outlives nothing here: joined while a wait
   // is still allowed, before libobs and the runtime's FFmpeg are unloaded under it.
   dedupe_shutdown();
-  if (!initialized_) return;
+  if (!initialized_) {
+    obs_ui_tasks.stop();
+    if (obs_initialized()) obs_shutdown();
+    return;
+  }
   stop_buffer();
   stop_recording();
   destroy_outputs();
@@ -5736,6 +5811,7 @@ void ObsHost::shutdown() {
     obs_remove_data_path(core_data.c_str());
 #pragma clang diagnostic pop
   }
+  obs_ui_tasks.stop();
   obs_shutdown();
   audio_ready_ = false;
   initialized_ = false;

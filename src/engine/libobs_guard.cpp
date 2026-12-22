@@ -81,9 +81,9 @@ bool relaunch_allowed_here() {
   return GetEnvironmentVariableA("BUFFRX_DATA_ROOT", nullptr, 0) == 0;
 }
 
-void spawn_relaunch() {
+bool spawn_relaunch() {
   wchar_t path[MAX_PATH * 2] = {0};
-  if (GetModuleFileNameW(nullptr, path, MAX_PATH * 2) == 0) return;
+  if (GetModuleFileNameW(nullptr, path, MAX_PATH * 2) == 0) return false;
   std::wstring directory = path;
   const size_t slash = directory.find_last_of(L"\\/");
   if (slash != std::wstring::npos) directory.resize(slash);
@@ -95,7 +95,9 @@ void spawn_relaunch() {
                      directory.c_str(), &startup, &process)) {
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
+    return true;
   }
+  return false;
 }
 
 // Never returns. Not exit(): static destructors would run on a process libobs has just declared broken.
@@ -139,6 +141,24 @@ std::string libobs_encoder_settings_block(const std::string& encoder_name) {
 unsigned long libobs_device_lost_at_ms() { return g_device_lost_at.load(); }
 
 void libobs_set_capture_wanted(bool wanted) { g_capture_wanted = wanted; }
+
+bool recover_hung_capture() {
+  if (!g_capture_wanted.load() || !relaunch_allowed_here()) return false;
+  const int64_t now = static_cast<int64_t>(std::time(nullptr));
+  buffrx::CrashMarker before;
+  buffrx::crash_marker_read(g_marker_path, before);
+  const buffrx::CrashDecision decision = buffrx::crash_decide(before.history, true, now);
+  if (!decision.relaunch) return false;
+  const auto marker = buffrx::crash_marker_after(before, "the capture engine stopped responding", true, now, decision);
+  if (!write_file_atomic(g_marker_path, buffrx::crash_marker_to_json(marker).dump(2))) return false;
+  if (!spawn_relaunch()) {
+    write_file_atomic(g_marker_path, buffrx::crash_marker_to_json(before).dump(2));
+    return false;
+  }
+  BX_LOG_ERROR("capture engine stalled for three minutes; relaunching");
+  TerminateProcess(GetCurrentProcess(), 5);
+  return true;
+}
 
 void wait_for_dying_engine(unsigned long pid) {
   if (HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid)) {

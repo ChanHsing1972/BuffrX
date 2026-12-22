@@ -16,29 +16,11 @@ namespace {
 // What the handler saw.
 std::atomic<DWORD> g_fault_code{0};
 std::atomic<void*> g_fault_address{nullptr};
-// The type of a C++ exception, as the runtime's own pointer to it, and its message. Read later,
-// where the runtime is safe to use: the message is what says whether this is a deadlocked mutex
-// or a bad allocation.
-std::atomic<void*> g_fault_type{nullptr};
-std::atomic<bool> g_has_message{false};
-// The message of the exception, copied out with memcpy: the C runtime may not be called here.
-char g_fault_message[256] = {0};
+std::atomic<uint64_t> g_cpp_throws{0};
 
 // The report file, opened once. The handler writes to it directly: the C runtime may not be used
 // there, and the process is often gone before the tick can report anything.
 HANDLE g_report = INVALID_HANDLE_VALUE;
-
-// Whether a piece of memory is really there to be read. The handler must not fault, so every
-// pointer it follows is checked first.
-bool readable(const void* address, size_t size) {
-  if (!address) return false;
-  MEMORY_BASIC_INFORMATION info{};
-  if (VirtualQuery(address, &info, sizeof(info)) != sizeof(info)) return false;
-  if (info.State != MEM_COMMIT) return false;
-  if (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) return false;
-  const uintptr_t start = reinterpret_cast<uintptr_t>(address);
-  return start + size <= reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
-}
 
 // The report is built by hand: no C runtime, no allocation, no lock. These three do the work.
 void append(char* buffer, size_t size, size_t& used, const char* text) {
@@ -111,31 +93,14 @@ LONG WINAPI on_fault(EXCEPTION_POINTERS* info) {
   const DWORD code = info->ExceptionRecord->ExceptionCode;
   // Windows sends every C++ DLL a thread-detach notice with this code. It is not a fault.
   if (code == 0x406D1388) return EXCEPTION_CONTINUE_SEARCH;
+  // C++ first-chance throws can be handled by the runtime. Never inspect their ABI-specific memory.
+  // Count them without writing to disk. Fatal throws are logged by on_terminate.
+  if (code == 0xe06d7363) {
+    g_cpp_throws.fetch_add(1, std::memory_order_relaxed);
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
   g_fault_code.store(code, std::memory_order_relaxed);
   g_fault_address.store(info->ExceptionRecord->ExceptionAddress, std::memory_order_relaxed);
-  // A C++ exception carries its type and its message in the object it was thrown with: the type
-  // descriptor first, then the exception itself, whose first word is the text. Only the pointers
-  // are taken here, and only when the memory is really there; the name and the text are read later,
-  // where the runtime is safe to use. Reading them here faulted inside the handler, which is the
-  // worst place to fault.
-  if (code == 0xe06d7363 && info->ExceptionRecord->NumberParameters > 1) {
-    const auto object = reinterpret_cast<const char*>(info->ExceptionRecord->ExceptionInformation[1]);
-    if (object && readable(object, 2 * sizeof(void*))) {
-      const void* type = *reinterpret_cast<const void* const*>(object);
-      if (type && readable(type, 24)) g_fault_type.store(const_cast<void*>(type), std::memory_order_relaxed);
-      const void* message = *reinterpret_cast<const void* const*>(object + sizeof(void*));
-      if (message && readable(message, sizeof(void*))) {
-        const char* text = *reinterpret_cast<const char* const*>(message);
-        if (text && readable(text, 2)) {
-          size_t length = 0;
-          while (length < sizeof(g_fault_message) - 1 && text[length]) ++length;
-          memcpy(g_fault_message, text, length);
-          g_fault_message[length] = '\0';
-          g_has_message.store(true, std::memory_order_relaxed);
-        }
-      }
-    }
-  }
   write_report(code, info->ExceptionRecord->ExceptionAddress);
   // Keep looking: the exception may be one libobs handles itself, and saying so is its business.
   return EXCEPTION_CONTINUE_SEARCH;
@@ -176,10 +141,16 @@ void install_crash_handler() {
 }
 
 void report_fault() {
+  static uint64_t last_report = GetTickCount64();
+  const uint64_t now = GetTickCount64();
+  if (now - last_report >= 60000) {
+    last_report = now;
+    const uint64_t count = g_cpp_throws.exchange(0, std::memory_order_relaxed);
+    if (count) BX_LOG_DEBUG("%llu first-chance C++ exceptions in the last minute", static_cast<unsigned long long>(count));
+  }
   const DWORD code = g_fault_code.exchange(0, std::memory_order_relaxed);
   if (code == 0) return;
   void* address = g_fault_address.exchange(nullptr, std::memory_order_relaxed);
-  void* type = g_fault_type.exchange(nullptr, std::memory_order_relaxed);
   char where[160] = {0};
   HMODULE module = nullptr;
   if (address) {
@@ -197,36 +168,7 @@ void report_fault() {
                   static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(address) -
                                                 reinterpret_cast<uintptr_t>(module)));
   }
-  // The name of the type: the runtime's descriptor holds it after two pointers, and it is a mangled
-  // name that starts with ".?AV". "system_error" is a deadlocked mutex, "bad_alloc" is memory, and
-  // anything else is a bug of ours.
-  char type_name[160] = {0};
-  if (type && readable(type, 24)) {
-    const char* name = *reinterpret_cast<const char* const*>(reinterpret_cast<const char*>(type) + 16);
-    if (name && readable(name, 2)) {
-      size_t length = 0;
-      while (length < sizeof(type_name) - 1 && name[length]) ++length;
-      memcpy(type_name, name, length);
-      type_name[length] = '\0';
-    }
-  }
-  // A warning, not an error: this is a first-chance exception, and the graphics backend raises and catches some of its own
-  // on every start (one 0xe06d7363 in KERNELBASE at each launch). One that really ends the process is reported by
-  // on_terminate (an error) and by Windows' own crash log, so an error line here only made a healthy start look broken.
-  if (type_name[0]) {
-    BX_LOG_WARN("an exception was raised (code 0x%08lx) in %s: %s", code, where, type_name);
-  } else if (code == 0xe06d7363UL) {
-    // A C++ throw with no type visible (it came from a module, not this binary) has been caught by
-    // whoever threw it: libobs's graphics backend raises one at every launch. Debug, or every healthy
-    // start reads as half broken.
-    BX_LOG_DEBUG("a caught exception was raised (code 0x%08lx) in %s", code, where);
-  } else {
-    BX_LOG_WARN("an exception was raised (code 0x%08lx) in %s", code, where);
-  }
-  if (g_has_message.exchange(false, std::memory_order_relaxed) && g_fault_message[0]) {
-    BX_LOG_WARN("  the exception says: %s", g_fault_message);
-    g_fault_message[0] = '\0';
-  }
+  BX_LOG_WARN("an exception was raised (code 0x%08lx) in %s", code, where);
 }
 
 }  // namespace bx
