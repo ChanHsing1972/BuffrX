@@ -94,6 +94,7 @@ struct EngineStats {
   // The ring's two tiers (ring_spill.h): footage in RAM, footage in the reserved file, bytes written to it since the buffer started,
   // "off" / "on" / "unavailable", and a disk that could not take what was due (the footage then waits in RAM).
   uint64_t ring_ram_bytes = 0;
+  uint64_t ring_save_ram_bytes = 0;
   uint64_t ring_disk_bytes = 0;
   uint64_t ring_spilled_bytes = 0;
   uint64_t ring_received_bytes = 0;  // everything the encoder has handed the ring since the buffer started
@@ -255,6 +256,7 @@ public:
   // still being written is a chunk a cut or a playback would fail on. Called from the tick. A file still
   // held past kPendingPublishTimeoutMs is logged and retried while the engine runs; it is never deleted.
   void pending_chunk_publish(uint32_t now);
+  void forget_erased_session(const std::string& id);
 
   // The dynamic encoder controller (plan 008, encoder_controller.h). The tick reads the counters and, when a rule says so, raises this flag;
   // main.cpp takes it and queues the action worker, because a move swaps the encoder and must not run on the window thread.
@@ -635,7 +637,7 @@ private:
   // written, and close the open session (prune, then on_session_changed).
   void index_open_chunk(uint32_t now);
   // pending_chunk_publish's body, for the shutdown path, which already holds recording_mutex_.
-  void pending_chunk_publish_locked(uint32_t now);
+  void pending_chunk_publish_locked(uint32_t now, bool force = false);
   void close_session(uint32_t now);
   // end_timeline's worker: one step of a manual stop, from the stop itself and from every tick that follows
   // (a segment has to be stopped and its last chunk indexed before the session can close). Never waits.
@@ -1064,7 +1066,7 @@ private:
     int64_t bytes = 0, packets = 0, span_ms = 0, total_bytes = 0;
     // The disk part (ring_spill.h): what RAM holds, what the file holds, what was written, 0 off / 1 on / 2 unavailable, a disk that could not
     // take what was due, times the disk part was given up at the ceiling, and packets the last save left out (an unreadable disk part).
-    int64_t ram_bytes = 0, disk_bytes = 0, spilled_bytes = 0, state = 0, stalled = 0, backstop = 0, skipped = 0;
+    int64_t ram_bytes = 0, save_ram_bytes = 0, disk_bytes = 0, spilled_bytes = 0, state = 0, stalled = 0, backstop = 0, skipped = 0;
     int64_t chunk_bytes = 0, deduped_bytes = 0, chunks_linked = 0, chunks_waiting = 0, epoch = 0, swaps = 0;
   };
   RingInfo ring_info() const;

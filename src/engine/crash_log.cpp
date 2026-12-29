@@ -124,15 +124,22 @@ void on_terminate() {
     std::snprintf(line, sizeof(line), "the engine is ending: std::terminate was called with no active exception");
   }
   BX_LOG_ERROR("%s", line);
+  Log::instance().flush_for(std::chrono::milliseconds(250));
 }
 
 }  // namespace
 
 void install_crash_handler() {
-  // The report goes to the engine's own log, opened for append. The C runtime's file handle is not
-  // used: the handler may not touch the runtime.
-  const std::string& path = Log::instance().path();
-  if (!path.empty()) {
+  // An independent append handle preserves exception diagnostics while the ordinary log
+  // rotates during a long run. It is never used by the normal logging worker.
+  const std::string& log = Log::instance().path();
+  if (!log.empty()) {
+    const std::string path = log + ".crash";
+    WIN32_FILE_ATTRIBUTE_DATA attrs{};
+    if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &attrs) &&
+        (attrs.nFileSizeHigh != 0 || attrs.nFileSizeLow > 4 * 1024 * 1024)) {
+      MoveFileExA(path.c_str(), (path + ".1").c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
     g_report = CreateFileA(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   }

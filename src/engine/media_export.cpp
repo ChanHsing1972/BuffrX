@@ -1006,9 +1006,9 @@ bool export_once(const ExportJob& job, const std::function<void(double)>& progre
   }
   const double start = segments.front().first;
   const double end = segments.back().second;
-  const std::string part = job.output + ".part";
+  const std::string part = job.output + ".part-" + std::to_string(GetCurrentProcessId());
   const size_t extension = job.output.find_last_of('.');
-  const std::string staged = job.output + ".part" + (extension == std::string::npos ? "" : job.output.substr(extension));
+  const std::string staged = part + (extension == std::string::npos ? "" : job.output.substr(extension));
   std::error_code path_error;
   if (std::filesystem::equivalent(job.input, part, path_error) ||
       std::filesystem::equivalent(job.input, staged, path_error)) {
@@ -1779,7 +1779,7 @@ bool export_stitch(const ExportJob& job, const std::function<void(double)>& prog
   }
 
   if (progress) progress(0.90);
-  const std::string staged = job.output + ".part.mp4";
+  const std::string staged = job.output + ".part-" + std::to_string(GetCurrentProcessId()) + ".mp4";
   DeleteFileA(staged.c_str());
   const double last_length = segments_length(plan.parts.back()) / sources.back().speed;
   if (!media_concat(parts, staged, 0.0, last_length, error)) {
@@ -1822,6 +1822,29 @@ bool export_stitch(const ExportJob& job, const std::function<void(double)>& prog
 
 bool media_export(const ExportJob& job, const std::function<void(double)>& progress, std::string& encoder_name,
                   std::string& error) {
+  // Different editor processes can choose the same output. Keep the final replacement
+  // and its original-file backup under one OS-owned lock, released even if a child dies.
+  std::error_code path_error;
+  const auto canonical = std::filesystem::weakly_canonical(job.output, path_error);
+  std::wstring path = (path_error ? std::filesystem::path(job.output) : canonical).wstring();
+  if (!path.empty()) CharLowerBuffW(path.data(), static_cast<DWORD>(path.size()));
+  uint64_t hash = 14695981039346656037ull;
+  for (wchar_t character : path) {
+    hash ^= static_cast<uint64_t>(character);
+    hash *= 1099511628211ull;
+  }
+  const std::wstring mutex_name = L"Local\\BuffrX-export-" + std::to_wstring(hash);
+  HANDLE mutex = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
+  const DWORD acquired = mutex ? WaitForSingleObject(mutex, 0) : WAIT_FAILED;
+  if (acquired != WAIT_OBJECT_0 && acquired != WAIT_ABANDONED) {
+    if (mutex) CloseHandle(mutex);
+    error = "another export is already writing that file";
+    return false;
+  }
+  struct OutputLock {
+    HANDLE mutex;
+    ~OutputLock() { ReleaseMutex(mutex); CloseHandle(mutex); }
+  } output_lock{mutex};
   if (job.inputs.size() > 1) {
     g_hardware_decode_failed = false;
     return export_stitch(job, progress, encoder_name, error);

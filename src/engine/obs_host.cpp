@@ -78,11 +78,13 @@ void dispatch_obs_ui_task(obs_task_t task, void* param, bool wait) {
     return;
   }
   auto done = wait ? std::make_shared<std::promise<void>>() : nullptr;
-  if (!obs_ui_tasks.push([task, param, done] {
+  if (!obs_ui_tasks.push_wait([task, param, done] {
         task(param);
         if (done) done->set_value();
       })) {
-    BX_LOG_WARN("an OBS UI task was refused because its queue is full or stopping");
+    // The dispatcher has stopped during OBS teardown. The callback still needs to run
+    // (its parameter may own OBS state), and synchronous callers must see it completed.
+    task(param);
     return;
   }
   if (done) done->get_future().wait();
@@ -2496,7 +2498,7 @@ void ObsHost::destroy_outputs() {
   const uint32_t now = GetTickCount();
   index_open_chunk(now);
   timeline_chunks_ = TimelineFileIndex{};
-  pending_chunk_publish_locked(now);
+  pending_chunk_publish_locked(now, true);
   if (!pending_chunks_.empty()) {
     const std::string left = std::to_string(pending_chunks_.size()) +
                              " chunk(s) were still held by their writer at shutdown and are left out of the index";
@@ -4062,11 +4064,21 @@ void ObsHost::pending_chunk_publish(uint32_t now) {
   pending_chunk_publish_locked(now);
 }
 
-void ObsHost::pending_chunk_publish_locked(uint32_t now) {
+void ObsHost::forget_erased_session(const std::string& id) {
+  std::lock_guard<std::mutex> lock(recording_mutex_);
+  pending_chunks_.erase(std::remove_if(pending_chunks_.begin(), pending_chunks_.end(),
+      [&](const PendingChunk& pending) { return pending.session_id == id; }), pending_chunks_.end());
+}
+
+void ObsHost::pending_chunk_publish_locked(uint32_t now, bool force) {
   const uint64_t now64 = GetTickCount64();
   for (std::ptrdiff_t index = 0; index < static_cast<std::ptrdiff_t>(pending_chunks_.size());) {
     PendingChunk& pending = pending_chunks_[static_cast<size_t>(index)];
-    if (pending.last_attempt_ms && now - pending.last_attempt_ms < 1000) { ++index; continue; }
+    // A file or share that remains unavailable must not keep making the tick pay
+    // for every failed index/write probe once per second. The journal remains durable.
+    const uint32_t age = now - pending.since_ms;
+    const uint32_t retry_ms = age < 5000 ? 1000 : (age < 60000 ? 5000 : 30000);
+    if (!force && pending.last_attempt_ms && now - pending.last_attempt_ms < retry_ms) { ++index; continue; }
     pending.last_attempt_ms = now;
     if (!pending.journaled) {
       std::string journal_error;
@@ -4127,7 +4139,7 @@ void ObsHost::close_session(uint32_t now) {
   if (session_.id.empty()) return;
   // A chunk whose file is already final goes into the index now, before the session is measured for
   // retention, so the budget counts the last chunk of the session it just closed.
-  pending_chunk_publish_locked(now);
+  pending_chunk_publish_locked(now, true);
   const std::string session_id = session_.id;
   std::string error;
   if (!session_store_close(session_, now, error)) {
@@ -5285,6 +5297,7 @@ EngineStats ObsHost::stats() const {
   if (held.ok) {
     stats.ring_used_bytes = static_cast<uint64_t>(held.bytes);
     stats.ring_ram_bytes = static_cast<uint64_t>(held.ram_bytes);
+    stats.ring_save_ram_bytes = static_cast<uint64_t>(held.save_ram_bytes);
     stats.ring_disk_bytes = static_cast<uint64_t>(held.disk_bytes);
     stats.ring_spilled_bytes = static_cast<uint64_t>(held.spilled_bytes);
     stats.ring_received_bytes = static_cast<uint64_t>(held.total_bytes);
@@ -5319,6 +5332,7 @@ ObsHost::RingInfo ObsHost::ring_info() const {
     if (calldata_get_int(&call, "span_ms", &value)) info.span_ms = value;
     if (calldata_get_int(&call, "total_bytes", &value)) info.total_bytes = value;
     if (calldata_get_int(&call, "ram_bytes", &value)) info.ram_bytes = value;
+    if (calldata_get_int(&call, "save_ram_bytes", &value)) info.save_ram_bytes = value;
     if (calldata_get_int(&call, "disk_bytes", &value)) info.disk_bytes = value;
     if (calldata_get_int(&call, "spilled_bytes", &value)) info.spilled_bytes = value;
     if (calldata_get_int(&call, "state", &value)) info.state = value;

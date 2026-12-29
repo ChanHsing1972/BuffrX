@@ -245,13 +245,24 @@ impl PipeClient {
                             }
                             *client.connected.lock().await = false;
                             *client.writer.lock().await = None;
-                            client.log("engine connection closed; the window goes with it");
+                            client.log("engine connection closed");
                             let _ = client.app.emit("engine_status", "disconnected");
                             let mut pending = client.pending.lock().await;
                             for (_, p) in pending.drain() {
                                 let _ = p.tx.send(serde_json::json!({"ok": false, "error": "the connection to the engine was lost"}).to_string());
                             }
                             drop(pending);
+                            // Preserve edits in a standalone editor when the recorder crashes or the
+                            // transport is temporarily broken. A clean engine exit removes its running
+                            // marker, and the explicit quit event still closes the window immediately.
+                            let retain_editor = client.app.try_state::<std::sync::Arc<crate::Shared>>()
+                                .map_or(false, |shared| !shared.launch.timeline && shared.launch.parent == 0 &&
+                                    client.data_root.join("engine.running").is_file());
+                            if retain_editor {
+                                client.log("recorder unavailable; retaining the editor and reconnecting");
+                                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                                continue;
+                            }
                             // The engine and this window are one product: when its pipe closes, this
                             // process ends. Watching for `app.quit` alone was not enough - the server
                             // flushes before it disconnects, which throws a queued frame away, so the

@@ -1234,6 +1234,7 @@ void info_proc(void* data, calldata_t* call) {
   calldata_set_int(call, "span_ms", info.span_us / 1000);
   calldata_set_int(call, "total_bytes", static_cast<long long>(info.total_bytes));
   calldata_set_int(call, "ram_bytes", info.ram_bytes);
+  calldata_set_int(call, "save_ram_bytes", info.save_ram_bytes);
   calldata_set_int(call, "disk_bytes", info.disk_bytes);
   calldata_set_int(call, "spilled_bytes", info.spilled_total);
   calldata_set_int(call, "state", state);
@@ -1321,7 +1322,7 @@ void* ring_create(obs_data_t*, obs_output_t* output) {
                    "out bool unreadable, out int muxer_exit, out string path)",
                    save_result_proc, ring);
   proc_handler_add(procs,
-                   "void ring_info(out int bytes, out int packets, out int span_ms, out int total_bytes, out int ram_bytes, out int disk_bytes, "
+                   "void ring_info(out int bytes, out int packets, out int span_ms, out int total_bytes, out int ram_bytes, out int save_ram_bytes, out int disk_bytes, "
                    "out int spilled_bytes, out int state, out int stalled, out int backstop, out int skipped, "
                    "out int chunk_bytes, out int deduped_bytes, out int chunks_linked, out int chunks_waiting, out int epoch, out int swaps, "
                    "out int swap_gap_us, out int swap_shift_us)",

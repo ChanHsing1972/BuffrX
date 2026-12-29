@@ -33,6 +33,7 @@ namespace bx {
 struct StoreInfo {
   int64_t bytes = 0;         // payload held, in RAM or on disk
   int64_t ram_bytes = 0;
+  int64_t save_ram_bytes = 0; // RAM payload referenced by a save; may overlap the live ring
   int64_t disk_bytes = 0;    // what the disk part takes in the file
   int64_t spilled_total = 0; // written to the file since the ring started
   uint64_t total_bytes = 0;  // received since the ring started
@@ -92,16 +93,19 @@ public:
   // Incoming packets evict old footage if the disk cannot keep up.
   void memory_budget(int64_t bytes) {
     std::lock_guard<std::mutex> lock(mutex_);
-    const int64_t target = bytes > 0 ? (normal_ceiling_bytes_ > 0 ? std::min(normal_ceiling_bytes_, bytes) : bytes)
-                                     : normal_ceiling_bytes_;
+    // A save's references survive eviction from the live ring. Reserve up to half the
+    // pressure budget for those references while keeping enough room to spill new packets.
+    const int64_t available = bytes > 0 ? bytes - std::min(save_ram_bytes_, bytes / 2) : 0;
+    const int64_t target = available > 0 ? (normal_ceiling_bytes_ > 0 ? std::min(normal_ceiling_bytes_, available) : available)
+                                         : normal_ceiling_bytes_;
     // Give a healthy disk tier one sampling interval to drain existing RAM. Abruptly moving the hard
     // ceiling below what is already held would abandon the disk tier before its worker can spill.
-    const bool draining = bytes > 0 && bytes != memory_budget_bytes_ && index_.disk_enabled() &&
+    const bool draining = bytes > 0 && available != memory_budget_bytes_ && index_.disk_enabled() &&
                           !index_.stalled() && index_.ram_bytes() > target;
     if (!draining) ceiling_bytes_ = target;
-    memory_budget_bytes_ = bytes;
+    memory_budget_bytes_ = available;
     if (writer_) {
-      start_bytes_ = bytes > 0 ? std::min(normal_start_bytes_, bytes / 2) : normal_start_bytes_;
+      start_bytes_ = available > 0 ? std::min(normal_start_bytes_, available / 2) : normal_start_bytes_;
       due_ = index_.spill_due(start_bytes_);
     }
   }
@@ -292,6 +296,7 @@ public:
     StoreInfo info;
     info.bytes = index_.bytes();
     info.ram_bytes = index_.ram_bytes();
+    info.save_ram_bytes = save_ram_bytes_;
     info.disk_bytes = index_.disk_bytes();
     info.spilled_total = index_.spilled_total();
     info.total_bytes = total_bytes_;
@@ -377,6 +382,7 @@ public:
     std::vector<Packet> refs;
     std::map<uint32_t, ChunkRec> chunks;  // the chunk files the snapshot's chunk entries may be in
     ReplayStore* store = nullptr;
+    int64_t ram_bytes = 0;
     SaveJob() = default;
     SaveJob(const SaveJob&) = delete;
     SaveJob& operator=(const SaveJob&) = delete;
@@ -384,6 +390,7 @@ public:
       for (Packet& packet : refs) Ops::release(packet);
       if (!store) return;
       std::lock_guard<std::mutex> lock(store->mutex_);
+      store->save_ram_bytes_ -= ram_bytes;
       store->index_.release_pin();
     }
   };
@@ -408,6 +415,10 @@ public:
     const size_t ram_skip = first_entry > out_of_ram ? first_entry - out_of_ram : 0;
     job->refs.reserve(packets_.size() > ram_skip ? packets_.size() - ram_skip : 0);
     for (size_t i = ram_skip; i < packets_.size(); ++i) job->refs.push_back(Ops::add_ref(packets_[i]));
+    for (const RingEntry& entry : job->entries) {
+      if (!entry.on_disk && !entry.on_chunk) job->ram_bytes += entry.size;
+    }
+    save_ram_bytes_ += job->ram_bytes;
     for (const Probe& probe : probes_) {
       if (!probe.link.linked) continue;
       ChunkRec rec;
@@ -638,6 +649,7 @@ private:
   int64_t ceiling_bytes_ = 0;
   int64_t normal_ceiling_bytes_ = 0;
   int64_t memory_budget_bytes_ = 0;
+  int64_t save_ram_bytes_ = 0;
   int64_t start_bytes_ = 0;
   int64_t normal_start_bytes_ = 0;
   uint64_t total_bytes_ = 0;

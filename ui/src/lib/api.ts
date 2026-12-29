@@ -130,6 +130,7 @@ export interface TimelineFootage {
   availableEndMs: number
   bytes: number
   chunks: TimelineChunk[]
+  missingChunks?: number
 }
 
 export interface Profile {

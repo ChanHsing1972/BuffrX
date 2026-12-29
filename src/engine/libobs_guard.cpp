@@ -108,7 +108,7 @@ void crash_handler(const char* format, va_list args, void*) {
   std::vsnprintf(message, sizeof(message), format ? format : "", args);
   size_t length = std::strlen(message);
   while (length > 0 && (message[length - 1] == '\n' || message[length - 1] == '\r')) message[--length] = '\0';
-  BX_LOG_ERROR("libobs crashed: %s", message);  // the log write flushes the file
+  BX_LOG_ERROR("libobs crashed: %s", message);
   const bool wanted = g_capture_wanted.load();
   const int64_t now = static_cast<int64_t>(std::time(nullptr));
   buffrx::CrashMarker before;
@@ -119,6 +119,7 @@ void crash_handler(const char* format, va_list args, void*) {
   write_file_atomic(g_marker_path, buffrx::crash_marker_to_json(marker).dump(2));
   BX_LOG_ERROR("libobs crashed: %s", decision.relaunch ? "BuffrX starts again" : "BuffrX does not start again by itself");
   if (decision.relaunch) spawn_relaunch();
+  Log::instance().flush_for(std::chrono::milliseconds(250));
   TerminateProcess(GetCurrentProcess(), 5);
 }
 
@@ -155,7 +156,7 @@ bool recover_hung_capture() {
     write_file_atomic(g_marker_path, buffrx::crash_marker_to_json(before).dump(2));
     return false;
   }
-  BX_LOG_ERROR("capture engine stalled for three minutes; relaunching");
+  // The crash marker is already durable. Do not wait for the ordinary logger on recovery.
   TerminateProcess(GetCurrentProcess(), 5);
   return true;
 }

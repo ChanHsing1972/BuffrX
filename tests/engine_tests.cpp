@@ -3978,13 +3978,29 @@ void test_pipe_server() {
 
   bx::PipeClient wedged;
   check(wedged.connect(name, 2000), "a client connects");
+  check(wedged.send("hello"), "the client sends its first request");
   for (int i = 0; i < 100 && server.client_count() < 1; ++i) Sleep(20);
   check(server.client_count() == 1, "the server registers the client");
 
   bx::PipeClient reader;
   check(reader.connect(name, 2000), "a second client connects");
+  check(reader.send("hello"), "the reader sends its first request");
   for (int i = 0; i < 100 && server.client_count() < 2; ++i) Sleep(20);
   check(server.client_count() == 2, "the server registers both clients");
+  HANDLE passive = CreateFileA(name.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+  check(passive != INVALID_HANDLE_VALUE, "a read-only handle can open the pipe in the current session");
+  if (passive != INVALID_HANDLE_VALUE) {
+    server.broadcast("private status");
+    DWORD available = 0;
+    check(PeekNamedPipe(passive, nullptr, 0, nullptr, &available, nullptr) && available == 0,
+          "a passive pipe reader receives no private broadcasts");
+    CloseHandle(passive);
+    // Drain the two legitimate readers' private-status test frame before measuring the backpressure.
+    std::string ignored;
+    check(bx::pipe_read_frame(wedged.handle(), ignored), "the first active peer receives the event");
+    check(bx::pipe_read_frame(reader.handle(), ignored), "the second active peer receives the event");
+  }
+
 
   std::atomic<int> frames_read{0};
   std::thread draining([&] {
@@ -4004,6 +4020,7 @@ void test_pipe_server() {
   check(frames_read.load() == 96, "the client that keeps reading receives every frame");
   bx::PipeClient stalled;
   check(stalled.connect(name, 2000), "a new non-reading client connects");
+  check(stalled.send("hello"), "the stalled client sends its first request");
   for (int i = 0; i < 100 && server.client_count() < 2; ++i) Sleep(20);
   const DWORD enqueue_started = GetTickCount();
   const std::string large_frame(128 * 1024, 'y');
@@ -4024,9 +4041,13 @@ void test_pipe_slots_recover() {
   std::atomic<int> requests{0};
   check(server.start(name, [&](int, const std::string&) { ++requests; }, [](int) {}), "the pipe server starts");
   bx::PipeClient stalled[4];
-  for (auto& client : stalled) check(client.connect(name, 2000), "a non-reading client connects");
+  for (auto& client : stalled) {
+    check(client.connect(name, 2000), "a non-reading client connects");
+    check(client.send("hello"), "the client sends its first request");
+  }
   for (int i = 0; i < 100 && server.client_count() < 4; ++i) Sleep(20);
   check(server.client_count() == 4, "all slots have a client");
+  for (int i = 0; i < 100 && requests.load() < 4; ++i) Sleep(20);
   const std::string frame(4096, 'x');
   for (int i = 0; i < 96 && server.dropped_clients() < 4; ++i) server.broadcast(frame);
   check(server.dropped_clients() == 4, "all non-reading clients are dropped");
@@ -4036,8 +4057,8 @@ void test_pipe_slots_recover() {
   check(connected, "a new client connects while the dropped clients still hold their handles");
   if (connected) {
     check(replacement.send("hello"), "the replacement sends a command");
-    for (int i = 0; i < 100 && requests.load() == 0; ++i) Sleep(20);
-    check(requests.load() == 1, "the reclaimed slot serves the replacement client");
+    for (int i = 0; i < 100 && requests.load() < 5; ++i) Sleep(20);
+    check(requests.load() == 5, "the reclaimed slot serves the replacement client");
   }
   for (auto& client : stalled) client.disconnect();
   replacement.disconnect();
@@ -5479,6 +5500,35 @@ void test_pending_session_index() {
   check(bx::session_store_append_chunk(loaded, first, error) && loaded.chunks.size() == 2,
         "an already recovered pending append is idempotent");
   check(bx::session_store_delete(loaded, error), "a recovered session can be deleted normally");
+  bx::SessionEntry erase;
+  check(bx::session_store_begin("timeline", erase, error), "a timeline begins for pending erase");
+  bx::SessionChunk known{bx::session_media_dir(erase.id) + "\\known.mp4", 32, erase.started_ms, erase.started_ms + 1000};
+  bx::SessionChunk missing{bx::session_media_dir(erase.id) + "\\missing.mp4", 32, erase.started_ms + 1000, erase.started_ms + 2000};
+  write_bytes(known.file, 32);
+  check(bx::session_store_append_chunk(erase, known, error) &&
+            bx::session_store_queue_pending(erase.id, missing, error), "the timeline has a playable chunk and a pending journal");
+  std::vector<std::string> locked;
+  check(bx::session_store_erase_timeline(erase.id, locked, error) && locked.empty(),
+        "erasing a timeline also retires its pending journal");
+  check(GetFileAttributesA((root + "\\" + erase.id).c_str()) == INVALID_FILE_ATTRIBUTES,
+        "the erased session directory is gone");
+
+  bx::SessionEntry recording;
+  check(bx::session_store_begin("recording", recording, error), "a recording begins for partial deletion");
+  bx::SessionChunk free{bx::session_media_dir(recording.id) + "\\free.mp4", 32, recording.started_ms, recording.started_ms + 1000};
+  bx::SessionChunk held{bx::session_media_dir(recording.id) + "\\held.mp4", 32, recording.started_ms + 1000, recording.started_ms + 2000};
+  write_bytes(free.file, 32);
+  write_bytes(held.file, 32);
+  check(bx::session_store_append_chunk(recording, free, error) && bx::session_store_append_chunk(recording, held, error),
+        "the recording has two indexed chunks");
+  HANDLE writer = CreateFileA(held.file.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  check(writer != INVALID_HANDLE_VALUE, "the second recording chunk is held open");
+  check(!bx::session_store_delete(recording, error), "the held recording cannot be completely deleted");
+  check(bx::session_store_load_one(recording.id, loaded, error) && loaded.chunks.size() == 1 &&
+            loaded.chunks[0].file == held.file, "a partial recording delete does not leave missing indexed files");
+  if (writer != INVALID_HANDLE_VALUE) CloseHandle(writer);
+  check(bx::session_store_delete(loaded, error), "a retry removes the remaining recording");
+
 }
 
 void test_dir_listing() {
@@ -12331,6 +12381,14 @@ void test_ring_store_model() {
     pressure.configure(60 * 1000000, 8 * kMiB);
     for (int i = 0; i < 12; ++i) pressure.push(spill_packet(true, true, i * 100000, 512 * 1024));
     check(pressure.info().ram_bytes > 2 * kMiB, "the ring fills under its normal budget");
+    auto saving = pressure.begin_save();
+    check(pressure.info().save_ram_bytes == pressure.info().ram_bytes, "the save's pinned RAM is visible");
+    pressure.memory_budget(4 * kMiB);
+    pressure.push(spill_packet(true, true, 1200000, 512 * 1024));
+    check(pressure.info().ram_bytes <= 2 * kMiB, "a live save reserves part of a reduced budget");
+    saving.reset();
+    check(pressure.info().save_ram_bytes == 0, "the save releases its RAM accounting");
+
     pressure.memory_budget(2 * kMiB);
     pressure.push(spill_packet(true, true, 1300000, 512 * 1024));
     check(pressure.info().ram_bytes <= 2 * kMiB, "the next packets respect the reduced memory budget");

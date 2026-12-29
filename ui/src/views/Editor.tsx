@@ -155,36 +155,61 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
         setFocusClip((old) => ({ id: existing.toLowerCase(), serial: (old?.serial ?? 0) + 1 }))
         return
       }
-      const entries: SequenceClip[] = []
-      // No full-session remux is needed just to edit: the sequence already plays and trims
-      // individual sources. Probe small batches in a child process and retain the original media.
-      for (let offset = 0; offset < plan.chunks.length; offset += 16) {
+      const available: string[] = []
+      let missing = source.missingChunks ?? 0
+      let focusPath = ''
+      // A small first batch makes the first preview available quickly. Later batches
+      // join the same session in order while export and whole-session trims stay disabled.
+      leases.current.files.set(id, plan.chunks.map((chunk) => chunk.file.toLowerCase()))
+      for (let offset = 0; offset < plan.chunks.length;) {
         if (stopped()) return
-        const batch = plan.chunks.slice(offset, offset + 16)
-        const details = await loadDetailsBatch(batch.map((chunk) => chunk.file), 'timeline-info-' + id + '-' + offset)
+        const batch = plan.chunks.slice(offset, offset + (offset === 0 ? 4 : 16))
+        let details: Awaited<ReturnType<typeof loadDetailsBatch>> = []
+        try {
+          details = await loadDetailsBatch(batch.map((chunk) => chunk.file), 'timeline-info-' + id + '-' + offset)
+        } catch {
+          // A failed child or unreadable batch must not discard footage already opened.
+          // The final notification explicitly reports the missing parts.
+        }
         if (stopped()) return
+        const entries: SequenceClip[] = []
         for (let index = 0; index < batch.length; index++) {
           const path = batch[index].file
           const detail = details[index]
-          if (!detail.ok || detail.duration <= 0)
-            throw new Error(detail.error ?? t('The Timeline footage could not be read'))
+          if (!detail?.ok || detail.duration <= 0) {
+            missing++
+            continue
+          }
+          available.push(path.toLowerCase())
+          if (!focusPath) focusPath = path
           if (!known.current.has(path.toLowerCase())) {
-            entries.push({ ...newClip({ path, name: fileName(path), duration: detail.duration,
+            const entry = { ...newClip({ path, name: fileName(path), duration: detail.duration,
               width: detail.width, height: detail.height, fps: detail.fps, bytes: detail.bytes,
-              modified: detail.modified, audio: detail.audio }), timelineSession: id })
+              modified: detail.modified, audio: detail.audio }), timelineSession: id }
+            entries.push(entry)
+            known.current.add(entry.id)
           }
         }
-        setTimelineLoading(t('Preparing Timeline footage…') + ' ' + Math.min(offset + batch.length, plan.chunks.length)
-          + '/' + plan.chunks.length)
+        if (entries.length) {
+          setClips((list) => {
+            const last = list.reduce((at, entry, index) => entry.timelineSession === id ? index : at, -1)
+            const insertAt = last < 0 ? list.length : last + 1
+            return [...list.slice(0, insertAt), ...entries.map((entry) => inheritLook(entry, list[0])), ...list.slice(insertAt)]
+          })
+        }
+        if (focusPath && !sessionSources.current.has(id)) {
+          sessionSources.current.set(id, focusPath)
+          setFocusClip((old) => ({ id: focusPath.toLowerCase(), serial: (old?.serial ?? 0) + 1 }))
+        }
+        offset += batch.length
+        setTimelineLoading(t('Preparing Timeline footage…') + ' ' + offset + '/' + plan.chunks.length)
       }
-      const path = plan.chunks[0].file
-      sessionSources.current.set(id, path)
+      if (!available.length) throw new Error(t('The Timeline footage could not be read'))
       loadedSessions.current.add(id)
-      leases.current.files.set(id, plan.chunks.map((chunk) => chunk.file.toLowerCase()))
-      for (const entry of entries) known.current.add(entry.id)
-      if (entries.length) setClips((list) => [...list, ...entries.map((entry) => inheritLook(entry, list[0]))])
-      setFocusClip((old) => ({ id: path.toLowerCase(), serial: (old?.serial ?? 0) + 1 }))
-      if (plan.hasGap || plan.changed) toast('info', t('Timeline footage opened'),
+      leases.current.files.set(id, available)
+      if (missing > 0) toast('info', t('Timeline footage opened'),
+        tf('{count} Timeline chunks could not be read. Only the available footage has been opened.', { count: missing }))
+      else if (plan.hasGap || plan.changed) toast('info', t('Timeline footage opened'),
         plan.hasGap ? t('The session has gaps. Recorded parts are placed next to each other.') : t('Capture settings changed during this session. Its parts are kept in order.'))
     } catch (error) {
       // Closing already owes this session its release, so nothing is dropped or queued again here.
@@ -211,7 +236,7 @@ export function Editor({ initialFiles }: { initialFiles?: string[] } = {}) {
     // A removed Timeline clip no longer needs its lease: leaving it pinned keeps the session's
     // footage on disk past the retention window until the editor closes. Its failure goes with it,
     // or the warning and the blocked save outlive the footage they are about.
-    if (clips.some((entry) => entry.id !== key && entry.timelineSession === session)) return
+    if (sessionLoading.current.has(session) || clips.some((entry) => entry.id !== key && entry.timelineSession === session)) return
     dropSession(leases.current, session)
     loadedSessions.current.delete(session)
     sessionSources.current.delete(session)

@@ -66,6 +66,8 @@ constexpr DWORD kWriteTimeoutMs = 1000;
 // The reader waits in slices so it can notice a dropped client even if closing the handle does not
 // signal its completion event.
 constexpr DWORD kReaderPollMs = 250;
+// A newly connected pipe must send a request before receiving any private events.
+constexpr DWORD kFirstFrameTimeoutMs = 10000;
 // How many commands may wait for a worker, and how many bytes together. A client that sends faster
 // than the workers answer waits for room instead of growing the engine's memory: frames may be 32 MiB
 // each, so a count alone would still allow gigabytes.
@@ -157,17 +159,24 @@ inline bool pipe_overlapped_transfer(HANDLE pipe, void* buffer, DWORD bytes, DWO
 }
 
 inline bool pipe_read_frame_overlapped(HANDLE pipe, std::string& payload, OVERLAPPED& overlapped, HANDLE event,
-                                       const std::atomic<bool>* abort) {
+                                       const std::atomic<bool>* abort, DWORD timeout_ms = INFINITE) {
+  ULONGLONG deadline = timeout_ms == INFINITE ? 0 : GetTickCount64() + timeout_ms;
+  const auto remaining = [&]() -> DWORD {
+    if (deadline == 0) return INFINITE;
+    const ULONGLONG now = GetTickCount64();
+    return now >= deadline ? 0 : static_cast<DWORD>(deadline - now);
+  };
   unsigned char header[4];
   size_t have = 0;
   while (have < 4) {
     DWORD got = 0;
-    if (!pipe_overlapped_transfer(pipe, header + have, 4 - static_cast<DWORD>(have), &got, overlapped, event, INFINITE,
+    if (!pipe_overlapped_transfer(pipe, header + have, 4 - static_cast<DWORD>(have), &got, overlapped, event, remaining(),
                                   false, abort)) {
       return false;
     }
     if (got == 0) return false;
     have += got;
+    if (deadline == 0) deadline = GetTickCount64() + kFirstFrameTimeoutMs;
   }
   uint32_t length = 0;
   if (!frame_length(header, length)) return false;
@@ -176,7 +185,7 @@ inline bool pipe_read_frame_overlapped(HANDLE pipe, std::string& payload, OVERLA
   while (have < length) {
     DWORD got = 0;
     if (!pipe_overlapped_transfer(pipe, &payload[have], length - static_cast<DWORD>(have), &got, overlapped, event,
-                                  INFINITE, false, abort)) {
+                                  remaining(), false, abort)) {
       return false;
     }
     if (got == 0) return false;
@@ -236,6 +245,10 @@ public:
     // A fixed pool of slots, each with its own instance and its own thread parked on it. The editor
     // holds a connection for its whole life, so there has to be room for more than one client.
     start_slots(kSlots);
+    if (slots_.empty()) {
+      running_ = false;
+      return false;
+    }
     // The commands themselves run on workers, not on the slot's thread. A command that takes its
     // time - a thumbnail, an export, a list of a big library - must not take the slot with it: a
     // slot busy with a slow command is an instance no client can reach, and four slow commands
@@ -337,7 +350,7 @@ public:
     {
       std::lock_guard<std::mutex> lock(mutex_);
       for (auto& entry : clients_) {
-        if (entry.second->connected) targets.emplace_back(entry.second, entry.second->connection.load());
+        if (entry.second->connected && entry.second->ready) targets.emplace_back(entry.second, entry.second->connection.load());
       }
     }
     for (auto& target : targets) write_to(*target.first, target.second, payload);
@@ -368,7 +381,7 @@ public:
     std::lock_guard<std::mutex> lock(mutex_);
     size_t count = 0;
     for (auto& entry : clients_) {
-      if (entry.second->connected) ++count;
+      if (entry.second->connected && entry.second->ready) ++count;
     }
     return count;
   }
@@ -395,6 +408,7 @@ private:
     // Whether a client is on this slot right now. The slot itself exists for as long as the server
     // does; what changes is whether somebody is connected to it.
     std::atomic<bool> connected{false};
+    std::atomic<bool> ready{false};
     OVERLAPPED read_ov{};
     OVERLAPPED write_ov{};
     // The pending connect, kept on the client so that stopping the server can cancel it: a thread
@@ -476,17 +490,40 @@ private:
   // A fixed pool has no such window: every instance is always armed, and the thread that owns it
   // keeps serving.
   void start_slots(int count) {
-    // Never a connection from another PC over \\<pc>\pipe\<name>: the protocol hands out live link
-    // tokens, so a remote reader must not get in. The pipe keeps Windows' default DACL, which is
-    // this account, SYSTEM and Administrators; an SDDL DACL of our own denied the local client,
-    // because the owner SID the object gets is not always the one the ACE placeholder resolves to.
+    // The Windows default pipe DACL allows Everyone to read. Grant access to the
+    // engine's actual account SID so an elevated engine and its normal UI can communicate.
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return;
+    DWORD token_bytes = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &token_bytes);
+    std::vector<unsigned char> token_data(token_bytes);
+    const bool got_user = token_bytes != 0 &&
+        GetTokenInformation(token, TokenUser, token_data.data(), token_bytes, &token_bytes);
+    CloseHandle(token);
+    if (!got_user) return;
+    PSID sid = reinterpret_cast<TOKEN_USER*>(token_data.data())->User.Sid;
+    const DWORD acl_bytes = sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(sid);
+    std::vector<unsigned char> acl_data(acl_bytes);
+    PACL acl = reinterpret_cast<PACL>(acl_data.data());
+    SECURITY_DESCRIPTOR descriptor{};
+    if (!InitializeAcl(acl, acl_bytes, ACL_REVISION) ||
+        !AddAccessAllowedAce(acl, ACL_REVISION, FILE_GENERIC_READ | FILE_GENERIC_WRITE, sid) ||
+        !InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorDacl(&descriptor, TRUE, acl, FALSE)) {
+      BX_LOG_ERROR("could not restrict access to the engine pipe: %lu", GetLastError());
+      return;
+    }
+    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), &descriptor, FALSE};
     for (int i = 0; i < count; ++i) {
       auto client = std::make_shared<Client>();
-      client->pipe = CreateNamedPipeA(name_.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+      const DWORD mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED |
+                         (i == 0 ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0);
+      client->pipe = CreateNamedPipeA(name_.c_str(), mode,
                                       PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | kPipeRejectRemote,
-                                      PIPE_UNLIMITED_INSTANCES, 64 * 1024, 64 * 1024, 0, nullptr);
+                                      PIPE_UNLIMITED_INSTANCES, 64 * 1024, 64 * 1024, 0, &security);
       if (client->pipe == INVALID_HANDLE_VALUE) {
         BX_LOG_WARN("a pipe slot could not be created: %lu", GetLastError());
+        if (i == 0) return;
         continue;
       }
       client->read_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);
@@ -530,14 +567,21 @@ private:
         client->connection = next_connection_++;
         client->close_reported = false;
         client->read_aborted = false;
+        client->ready = false;
         client->connected = true;
       }
       while (!client->closed && running_ && !client->read_aborted) {
-        if (!pipe_read_frame_overlapped(client->pipe, payload, client->read_ov, client->read_event, &client->read_aborted)) {
+        const DWORD timeout = client->ready ? INFINITE : kFirstFrameTimeoutMs;
+        if (!pipe_read_frame_overlapped(client->pipe, payload, client->read_ov, client->read_event,
+                                        &client->read_aborted, timeout)) {
           break;
         }
         if (client->read_aborted) break;
-        if (payload.empty()) continue;
+        if (payload.empty()) {
+          if (!client->ready) break;
+          continue;
+        }
+        client->ready = true;
         // The command goes to a worker; the slot keeps reading. A command that throws must not take
         // the engine with it: the tick, the watchdog and the hotkeys all keep working, and the
         // client is told the command failed.
@@ -546,6 +590,7 @@ private:
       // The client is gone. The instance goes straight back to waiting for the next one, so a
       // client that connects while this one was being cleaned up is picked up here rather than
       // being left with nobody to answer it.
+      client->ready = false;
       client->connected = false;
       // Said out loud: the slot is about to serve somebody else, and the engine still thinks of this
       // connection as an editor or an interface until it is told otherwise.

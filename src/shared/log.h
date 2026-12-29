@@ -1,8 +1,8 @@
-// Logging for BuffrX: one file beside the data root (notes and failures, note and above, rotated to
-// .1 on open past 1 MiB), plus stderr for everything when a console is attached.
+// Logging for BuffrX: a bounded file queue for notes and failures, rotated to .1,
+// plus an independent stderr queue for an attached console.
 //
 // Levels exist because the engine's diagnostic value depends on being able to answer "why did that
-// clip fail" without a debugger. The file is opened append-only and never rotated away within a run.
+// clip fail" without a debugger. No capture or window thread waits on a log write.
 #pragma once
 
 #include <chrono>
@@ -30,23 +30,21 @@ public:
 
   void open(const std::string& path) {
     std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> io(file_mutex_);
     if (file_) std::fclose(file_);
-    file_ = nullptr;
-    // Notes and failures, and bounded: the file keeps what explains a failure (note and above);
-    // info and debug lines go to stderr only. On open, a file past 1 MiB is rotated to <path>.1
-    // instead of deleted: what a crash left in it is exactly what the next run is being read for.
-    if (FILE* probe = std::fopen(path.c_str(), "rb")) {
-      std::fseek(probe, 0, SEEK_END);
-      const long size = std::ftell(probe);
-      std::fclose(probe);
-      if (size > 1024 * 1024) {
-        const std::string previous = path + ".1";
-        std::remove(previous.c_str());
-        std::rename(path.c_str(), previous.c_str());
-      }
-    }
-    file_ = std::fopen(path.c_str(), "ab");
     path_ = path;
+    file_ = nullptr;
+    open_file();
+    if (file_bytes_ >= kFileLimit) rotate_file();
+    file_enabled_ = file_ != nullptr;
+    if (file_enabled_ && !file_thread_started_) start_file_thread();
+  }
+
+  // Normal shutdown and a fatal handler can give queued diagnostics a short opportunity
+  // to reach disk without ever waiting for a blocked drive.
+  void flush_for(std::chrono::milliseconds wait) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    file_idle_.wait_for(lock, wait, [this] { return file_queue_.empty() && !file_writing_; });
   }
 
   void write(LogLevel level, const char* format, ...) {
@@ -79,9 +77,10 @@ public:
     line += "\n";
     // The file is the failure record, and the notes that explain one; info and debug lines only ever
     // reach the console.
-    if (file_ && level >= LogLevel::Note) {
-      std::fwrite(line.data(), 1, line.size(), file_);
-      std::fflush(file_);
+    if (file_enabled_ && level >= LogLevel::Note) {
+      if (file_queue_.size() < kFileLines) file_queue_.push_back(line);
+      else ++file_dropped_;
+      file_ready_.notify_one();
     }
     // stderr is written by a thread of its own: a pipe nobody reads, or a console paused by a click,
     // blocks the write for good, and a write made here would hold this mutex and stop every thread
@@ -104,6 +103,67 @@ private:
   Log& operator=(const Log&) = delete;
 
   static constexpr size_t kConsoleLines = 512;
+  static constexpr size_t kFileLines = 512;
+  static constexpr size_t kFileLimit = 4u * 1024u * 1024u;
+
+  // File state belongs to the writer (or open(), before normal recording starts).
+  void open_file() {
+    file_ = std::fopen(path_.c_str(), "ab");
+    file_bytes_ = 0;
+    if (file_) {
+      std::fseek(file_, 0, SEEK_END);
+      const long size = std::ftell(file_);
+      if (size > 0) file_bytes_ = static_cast<size_t>(size);
+    }
+    rotate_at_ = kFileLimit;
+  }
+
+  void rotate_file() {
+    if (file_) std::fclose(file_);
+    file_ = nullptr;
+    const std::string previous = path_ + ".1";
+    std::remove(previous.c_str());
+    const bool moved = std::rename(path_.c_str(), previous.c_str()) == 0;
+    open_file();
+    // An external reader may temporarily prevent rename. Keep logging and retry
+    // only after another MiB, rather than repeatedly opening and closing each line.
+    if (!moved) rotate_at_ = file_bytes_ + 1024 * 1024;
+  }
+
+  // Called with mutex_ held. The queue lock is released before all filesystem work.
+  void start_file_thread() {
+    file_thread_started_ = true;
+    std::thread([this] {
+      for (;;) {
+        std::deque<std::string> batch;
+        size_t dropped = 0;
+        {
+          std::unique_lock<std::mutex> lock(mutex_);
+          file_ready_.wait(lock, [this] { return !file_queue_.empty() || file_dropped_ > 0; });
+          batch.swap(file_queue_);
+          dropped = file_dropped_;
+          file_dropped_ = 0;
+          file_writing_ = true;
+        }
+        {
+          std::lock_guard<std::mutex> io(file_mutex_);
+          if (file_ && file_bytes_ >= rotate_at_) rotate_file();
+          if (dropped) batch.emplace_back("[log] " + std::to_string(dropped) + " file lines dropped\n");
+          for (const std::string& line : batch) {
+            if (file_) file_bytes_ += std::fwrite(line.data(), 1, line.size(), file_);
+          }
+          if (file_) std::fflush(file_);
+        }
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          file_writing_ = false;
+          file_idle_.notify_all();
+        }
+      }
+    }).detach();
+    std::atexit([] { instance().flush_for(std::chrono::milliseconds(500)); });
+  }
+
 
   // Called with mutex_ held.
   void start_console_thread() {
@@ -160,6 +220,16 @@ private:
   size_t console_dropped_ = 0;
   bool console_thread_started_ = false;
   bool console_writing_ = false;
+  std::mutex file_mutex_;
+  std::condition_variable file_ready_;
+  std::condition_variable file_idle_;
+  std::deque<std::string> file_queue_;
+  size_t file_dropped_ = 0;
+  bool file_enabled_ = false;
+  bool file_thread_started_ = false;
+  bool file_writing_ = false;
+  size_t file_bytes_ = 0;
+  size_t rotate_at_ = kFileLimit;
   std::FILE* file_ = nullptr;
   std::string path_;
 };

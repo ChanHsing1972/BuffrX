@@ -77,7 +77,7 @@ fn with_media_schemes<R: tauri::Runtime>(
                     return;
                 }
                 let name = media::percent_decode(request.uri().path().trim_start_matches('/'));
-                let body = resolve_thumbnail(&root, &name).and_then(|p| fs::read(p).ok());
+                let body = read_thumbnail(&root, &name);
                 let response = match body {
                     Some(bytes) => tauri::http::Response::builder()
                         .header("Content-Type", media::content_type(std::path::Path::new(&name)))
@@ -1117,24 +1117,41 @@ fn write_image(path: String, bytes_base64: String, shared: tauri::State<'_, Arc<
     }
     // Written beside the target and moved over it, as the export is: "Replace" writes onto the
     // original, and a save that is closed half way used to leave it truncated.
-    let staged = target.with_extension(format!("{}.part", target.extension().and_then(|e| e.to_str()).unwrap_or("png")));
-    fs::write(&staged, &bytes).map_err(|e| e.to_string())?;
-    media::move_over(&staged, target).map_err(|e| {
+    use std::io::Write;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?.as_nanos();
+    let staged = target.with_extension(format!("{}.part-{}-{stamp}",
+        target.extension().and_then(|e| e.to_str()).unwrap_or("png"), std::process::id()));
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&staged)
+        .map_err(|e| e.to_string())?;
+    let result = file.write_all(&bytes);
+    drop(file);
+    result.and_then(|_| media::move_over(&staged, target)).map_err(|e| {
         let _ = fs::remove_file(&staged);
         e.to_string()
     })
 }
 
-/// A thumbnail by name, confined to the engine's thumbnails folder.
-fn resolve_thumbnail(data: &std::path::Path, name: &str) -> Option<PathBuf> {
+/// Read a cached image only from the application's thumbnail directory.
+fn read_thumbnail(data: &std::path::Path, name: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    const MAX_THUMBNAIL: u64 = 8 * 1024 * 1024;
     if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains(':') || name.contains("..") {
         return None;
     }
-    if std::path::Path::new(name).components().count() != 1 {
+    let root = data.join("thumbnails");
+    let path = root.join(name);
+    if !media::content_type(&path).starts_with("image/") ||
+        !media::within(data, &root) || !media::within(&root, &path) ||
+        fs::symlink_metadata(&path).ok()?.file_type().is_symlink() {
         return None;
     }
-    let path = data.join("thumbnails").join(name);
-    path.exists().then_some(path)
+    let file = fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_THUMBNAIL { return None; }
+    let mut bytes = Vec::new();
+    file.take(MAX_THUMBNAIL + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_THUMBNAIL).then_some(bytes)
 }
 
 /// Windows 11 rounds every window's corners; BuffrX is square, and the preview's accent line has to

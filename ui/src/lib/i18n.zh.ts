@@ -197,6 +197,7 @@ export const zh: Record<string, string> = {
   'The requested Timeline session is no longer available.': '请求的时间轴会话已不存在。',
   'The Timeline footage could not be read': '无法读取时间轴素材',
   'Timeline footage opened': '已打开时间轴素材',
+  '{count} Timeline chunks could not be read. Only the available footage has been opened.': '有 {count} 个时间轴分块无法读取，已打开其余可用素材。',
   'The session has gaps. Recorded parts are placed next to each other.': '该会话存在空缺，已录制的部分会依次相邻放置。',
   'Capture settings changed during this session. Its parts are kept in order.': '本次会话中捕获设置发生了变化，各部分仍按顺序保留。',
   'Timeline footage did not open': '时间轴素材未能打开',

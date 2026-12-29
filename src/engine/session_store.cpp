@@ -180,7 +180,7 @@ int64_t file_size(const std::string& path) {
   return size.QuadPart;
 }
 
-bool read_text(const std::string& path, std::string& out) {
+bool read_text(const std::string& path, std::string& out, size_t max_bytes = 32u * 1024u * 1024u) {
   FILE* file = nullptr;
   // The index is replaced by a move, and a reader that opens exactly then is refused by Windows. Three
   // tries over a few milliseconds turn that into a read; a session that is really gone still answers
@@ -193,9 +193,18 @@ bool read_text(const std::string& path, std::string& out) {
   out.clear();
   char buffer[4096];
   size_t read = 0;
-  while ((read = std::fread(buffer, 1, sizeof(buffer), file)) > 0) out.append(buffer, read);
+  bool ok = true;
+  while ((read = std::fread(buffer, 1, sizeof(buffer), file)) > 0) {
+    if (read > max_bytes - out.size()) {
+      ok = false;
+      break;
+    }
+    out.append(buffer, read);
+  }
+  ok = ok && !std::ferror(file);
   std::fclose(file);
-  return true;
+  if (!ok) out.clear();
+  return ok;
 }
 
 bool write_text(const std::string& path, const std::string& text) {
@@ -383,7 +392,7 @@ bool read_pending_index(const std::string& id, SessionEntry& pending, std::strin
   if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) return true;
   std::string text;
   Json json;
-  if (file_size(path) > 8 * 1024 * 1024 || !read_text(path, text) || !Json::parse(text, json, error) ||
+  if (!read_text(path, text, 8u * 1024u * 1024u) || !Json::parse(text, json, error) ||
       json["generator"].as_string() != "BuffrX Pending Index" || !json_to_entry(json, pending) || !same_file(pending.id, id)) {
     error = "the pending session index is unreadable";
     return false;
@@ -448,17 +457,15 @@ bool write_markers(const SessionEntry& entry, std::string& error) {
 // is ignored the same way - it is a marker file that is half written, never a chunk that is lost, because
 // the chunks only ever come from the index.
 void read_markers(const std::string& id, std::vector<SessionMarker>& markers) {
-  // No retries, unlike the index: most sessions have no marker file, and every listing asks for one.
-  FILE* file = std::fopen(session_markers_path(id).c_str(), "rb");
-  if (!file) return;
+  // Most sessions have no sidecar. Bound both a corrupt file and one growing
+  // while it is read, without retrying a file that was never present.
+  const std::string path = session_markers_path(id);
+  if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) return;
   std::string text;
-  char buffer[4096];
-  size_t read = 0;
-  while ((read = std::fread(buffer, 1, sizeof(buffer), file)) > 0) text.append(buffer, read);
-  std::fclose(file);
+  const bool read = read_text(path, text, 8u * 1024u * 1024u);
   Json json;
   std::string error;
-  if (!Json::parse(text, json, error) || !json.is_object() || !json["markers"].is_array()) {
+  if (!read || !Json::parse(text, json, error) || !json.is_object() || !json["markers"].is_array()) {
     // Said once per session: the panel reads a session every couple of seconds, and one cut-short file
     // must not fill the log.
     static std::set<std::string> warned;
@@ -597,7 +604,8 @@ bool session_store_begin(const std::string& kind, SessionEntry& out, std::string
 bool session_store_queue_pending(const std::string& id, const SessionChunk& chunk, std::string& error) {
   std::lock_guard<std::recursive_mutex> lock(g_store_mutex);
   if (!session_id_is_safe(id) || !path_inside(session_media_dir(id), root_now()) ||
-      !session_chunk_path(chunk.file, session_media_dir(id), DirListing())) {
+      !session_chunk_path(chunk.file, session_media_dir(id), DirListing()) ||
+      GetFileAttributesA(session_index_path(id).c_str()) == INVALID_FILE_ATTRIBUTES) {
     error = "unsafe pending session chunk path";
     return false;
   }
@@ -975,17 +983,30 @@ bool session_store_delete(const SessionEntry& entry, std::string& error) {
     error = "the session still has unpublished chunks";
     return false;
   }
-  // Only files inside this session's own directory are ever removed, so a tampered index cannot turn
-  // a delete into a file shredder.
-  for (const SessionChunk& chunk : entry.chunks) {
-    if (path_inside(chunk.file, directory)) {
-      if (!DeleteFileA(chunk.file.c_str()) && GetFileAttributesA(chunk.file.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        error = "footage is still open: " + chunk.file;
+  // Retire indexed files through the same recoverable rename/index transaction as retention.
+  // A locked file stays indexed; a retry never encounters an index naming a deleted file.
+  SessionEntry remaining = entry;
+  if (GetFileAttributesA(session_index_path(entry.id).c_str()) != INVALID_FILE_ATTRIBUTES) {
+    std::vector<size_t> expired;
+    for (size_t i = 0; i < remaining.chunks.size(); ++i) expired.push_back(i);
+    std::vector<DroppedChunk> dropped;
+    if (!session_store_drop_chunks(remaining, expired, dropped, error)) return false;
+    remove_expired_leftovers(media, &remaining);
+    if (!remaining.chunks.empty()) {
+      error = "footage is still open: " + remaining.chunks.front().file;
+      return false;
+    }
+  } else {
+    // A stale caller can refer to a session that has already been removed.
+    for (const SessionChunk& chunk : entry.chunks) {
+      if (path_inside(chunk.file, directory) &&
+          GetFileAttributesA(chunk.file.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        error = "the session index is missing";
         return false;
       }
-      remove_chunk_sidecar(chunk.file);
     }
   }
+  if (!write_pending_index(pending, error)) return false;
   // Footage the open session dropped and a crash kept from deleting is still on disk as "<chunk>.expired": it goes with the session.
   remove_expired_leftovers(media);
   DeleteFileA(session_index_path(entry.id).c_str());
@@ -1288,37 +1309,40 @@ bool session_store_erase_timeline(const std::string& id, std::vector<std::string
   const std::string media = session_media_dir(entry.id);
   // The wait a test holds open: the claim is already in force here, so a lease asked for meanwhile is refused.
   retention_pause("session", directory);
-  // Every file in the media directory is this session's temporary footage: an indexed chunk and one whose
-  // writer has not published it yet. Deleting by directory means a tampered index can never reach outside
-  // the session, and a saved library clip, which lives elsewhere, is never touched.
+  SessionEntry pending;
+  if (!read_pending_index(entry.id, pending, error)) return false;
+  std::vector<size_t> expired;
+  for (size_t i = 0; i < entry.chunks.size(); ++i) expired.push_back(i);
+  std::vector<DroppedChunk> dropped;
+  if (!session_store_drop_chunks(entry, expired, dropped, error)) return false;
+  for (const SessionChunk& chunk : entry.chunks) locked.push_back(chunk.file);
+
+  // Also remove footage that was never published. Indexed files that could not be
+  // renamed above must stay on disk and in the committed index until a retry.
   WIN32_FIND_DATAA found{};
   HANDLE search = FindFirstFileA((media + "\\*").c_str(), &found);
   if (search != INVALID_HANDLE_VALUE) {
     do {
       if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
       const std::string file = join(media, found.cFileName);
+      if (std::any_of(locked.begin(), locked.end(), [&](const std::string& held) {
+            return same_file(held, file);
+          })) continue;
       if (DeleteFileA(file.c_str()) != 0) continue;
-      if (GetFileAttributesA(file.c_str()) == INVALID_FILE_ATTRIBUTES) continue;  // already gone
+      if (GetFileAttributesA(file.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
       locked.push_back(file);
     } while (FindNextFileA(search, &found) != 0);
     FindClose(search);
   }
-  // The preview's pictures are derived and never locked by anything that matters: they go even while a chunk
-  // is still held, so the retry that finishes the erase finds only what it must wait for.
+  // An explicit erase also retires the pending journal, including files that never appeared.
+  pending.chunks.erase(std::remove_if(pending.chunks.begin(), pending.chunks.end(), [&](const SessionChunk& chunk) {
+    return std::none_of(locked.begin(), locked.end(), [&](const std::string& held) {
+      return same_file(held, chunk.file);
+    });
+  }), pending.chunks.end());
+  if (!write_pending_index(pending, error)) return false;
   session_thumbs_remove(entry.id, std::string());
   if (!locked.empty()) {
-    // The index keeps exactly the files Windows still holds, so the rest of the session is gone and what
-    // is left can be erased once the writer has let go.
-    SessionEntry remaining = entry;
-    remaining.chunks.clear();
-    for (const SessionChunk& chunk : entry.chunks) {
-      if (std::find(locked.begin(), locked.end(), chunk.file) != locked.end()) remaining.chunks.push_back(chunk);
-    }
-    std::string write_error;
-    if (!write_index(remaining, write_error)) {
-      error = write_error;
-      return false;
-    }
     error = "the session is still open: " + locked.front();
     BX_LOG_WARN("timeline session %s was not erased: %s", id.c_str(), error.c_str());
     return false;

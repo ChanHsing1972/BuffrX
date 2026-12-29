@@ -45,6 +45,19 @@ public:
     return true;
   }
 
+  // For mandatory callbacks (libobs UI tasks), a full queue applies backpressure.
+  // Stop wakes producers so nobody waits for room in a retired worker.
+  bool push_wait(T item) {
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      room_.wait(lock, [this] { return stopping_ || queue_.size() < capacity_; });
+      if (stopping_) return false;
+      queue_.push_back(std::move(item));
+    }
+    ready_.notify_one();
+    return true;
+  }
+
   // Starts the worker. `run` is called once per item, on its own thread, until stop().
   template <typename Run>
   void start(Run run) {
@@ -64,6 +77,7 @@ public:
           item = std::move(queue_.front());
           queue_.pop_front();
         }
+        room_.notify_one();
         run(item);
       }
     });
@@ -78,6 +92,7 @@ public:
       stopping_ = true;
     }
     ready_.notify_all();
+    room_.notify_all();
     if (thread_.joinable()) thread_.join();
     std::lock_guard<std::mutex> lock(mutex_);
     queue_.clear();
@@ -97,6 +112,7 @@ public:
 private:
   mutable std::mutex mutex_;
   std::condition_variable ready_;
+  std::condition_variable room_;
   std::deque<T> queue_;
   std::thread thread_;
   size_t capacity_;

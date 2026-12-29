@@ -774,6 +774,7 @@ Json Protocol::status_json() {
   // The two tiers: footage in RAM, footage in the reserved file (`disk` is off / on / unavailable), bytes written to it since the buffer started,
   // and whether the disk could not take what was due (the footage then waits in RAM).
   ring.set("ram_bytes", Json(static_cast<int64_t>(stats.ring_ram_bytes)));
+  ring.set("save_ram_bytes", Json(static_cast<int64_t>(stats.ring_save_ram_bytes)));
   ring.set("disk_bytes", Json(static_cast<int64_t>(stats.ring_disk_bytes)));
   ring.set("spilled_bytes", Json(static_cast<int64_t>(stats.ring_spilled_bytes)));
   ring.set("received_bytes", Json(static_cast<int64_t>(stats.ring_received_bytes)));
@@ -3139,17 +3140,16 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
     SessionEntry entry;
     if (!load_timeline_entry(id, entry, error, "opens this way")) return Json::object();
     const DirListing files;
+    int missing = 0;
     for (const SessionChunk& chunk : entry.chunks) {
-      if (chunk.published && !files.exists(chunk.file)) {
-        error = "a timeline chunk is no longer on disk: " + chunk.file;
-        return Json::object();
-      }
+      if (chunk.published && !files.exists(chunk.file)) ++missing;
     }
     Json get = Json::object();
     get.set("session", Json(id));
     get.set("list", Json(false));
     Json data = handle_command("timeline.get", get, error);
     if (error.empty() && data["chunks"].items().empty()) error = "that timeline session has no footage left";
+    if (error.empty()) data.set("missing_chunks", Json(missing));
     return data;
   }
   if (command == "timeline.preview") {
@@ -3515,7 +3515,12 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
     }
     std::vector<std::string> locked;
     std::string erase_error;
-    bool erased = session_store_erase_timeline(id, locked, erase_error, &erasing);
+    bool erased = false;
+    if (host_.current_session_id() == id) {
+      erase_error = "the timeline writer has not closed yet; try erasing again";
+    } else {
+      erased = session_store_erase_timeline(id, locked, erase_error, &erasing);
+    }
     for (int attempt = 0; !erased && !locked.empty() && attempt < 8; ++attempt) {
       Sleep(250);
       erased = session_store_erase_timeline(id, locked, erase_error, &erasing);
@@ -3533,6 +3538,7 @@ Json Protocol::handle_command(const std::string& command, const Json& args, std:
     Json changed;
     {
       std::lock_guard<std::mutex> lock(engine_mutex_);
+      host_.forget_erased_session(id);
       changed = timeline_status_json();
     }
     if (broadcaster) broadcaster(make_event("timeline.changed", changed));

@@ -3,8 +3,8 @@
 //! export with progress and cancel).
 //!
 //! Nothing here widens on the page's say-so. The allowed folders are read from the engine's own
-//! config.json (clips, screenshots, recordings) plus the data root, so a page can never be talked into
-//! reading or writing anything else on the disk.
+//! config.json (clips, screenshots, recordings) and dedicated media caches. Configuration, logs
+//! and other private application state are not media.
 
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -16,7 +16,9 @@ use tauri::{AppHandle, Emitter};
 
 /// The folders the page may read from and the editor may write into.
 pub fn allowed_roots(data_root: &Path) -> Vec<PathBuf> {
-    let mut roots = vec![data_root.to_path_buf()];
+    let mut roots: Vec<PathBuf> = ["clips", "screenshots", "recordings", "preview", "editor-cache", "thumbnails", "cache/audio"]
+        .iter().map(|name| data_root.join(name))
+        .collect();
     let videos = std::env::var("USERPROFILE").map(|home| PathBuf::from(home).join("Videos").join("BuffrX")).ok();
     let config: Value = std::fs::read_to_string(data_root.join("config.json"))
         .ok()
@@ -38,8 +40,9 @@ pub fn allowed_roots(data_root: &Path) -> Vec<PathBuf> {
 /// filesystem call: `exists()` on a path a page named would make Windows dial its host (and offer the
 /// user's NTLM hash) before the allow-check. A path with `..` has no text form: it is refused.
 fn lexical(path: &Path) -> Option<String> {
-    if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-        return None; // no walking out with ".."
+    if path.components().any(|c| matches!(c, std::path::Component::ParentDir)
+        || matches!(c, std::path::Component::Normal(name) if name.to_string_lossy().contains(':'))) {
+        return None; // no parent traversal or alternate data streams
     }
     Some(path.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase())
 }
@@ -52,7 +55,7 @@ fn path_under(target: &str, root: &str) -> bool {
 /// out. A network path is compared by text only: `exists()` on such a name would make Windows dial that
 /// host (and offer the user's NTLM hash) before the allow check, and a folder the user chose on a share
 /// is taken by its name.
-fn within(root: &Path, path: &Path) -> bool {
+pub(crate) fn within(root: &Path, path: &Path) -> bool {
     let network = |p: &Path| {
         matches!(p.components().next(),
             Some(std::path::Component::Prefix(prefix))
@@ -65,6 +68,8 @@ fn within(root: &Path, path: &Path) -> bool {
     if network(root) {
         return false;  // a share holds no local file
     }
+    let (Some(root_text), Some(target_text)) = (lexical(root), lexical(path)) else { return false };
+    if !path_under(&target_text, &root_text) { return false; }
     match (normalised(root), normalised(path)) {
         (Some(root), Some(target)) => path_under(&target, &root),
         _ => false,
@@ -129,11 +134,26 @@ fn was_dropped(target: &str) -> bool {
 /// True when `path` lies inside one of the allowed folders (after resolving links), or is a file the
 /// user dropped on the editor and `reading` is true.
 pub fn is_allowed_to_read(data_root: &Path, path: &Path) -> bool {
-    lexical(path).map_or(false, |target| was_dropped(&target)) || is_allowed(data_root, path)
+    (lexical(path).map_or(false, |target| was_dropped(&target)) && media_file(path))
+        || is_allowed(data_root, path)
 }
 
 pub fn is_allowed(data_root: &Path, path: &Path) -> bool {
-    allowed_roots(data_root).iter().any(|root| within(root, path))
+    let Some(data_text) = lexical(data_root) else { return false };
+    allowed_roots(data_root).iter().any(|root| {
+        within(root, path) && (!lexical(root).map_or(false, |key| path_under(&key, &data_text))
+            || within(data_root, root))
+    }) && media_file(path)
+}
+
+fn media_file(path: &Path) -> bool {
+    if lexical(path).is_none() || content_type(path) == "application/octet-stream" { return false; }
+    // Resolving an existing local file also prevents an image/video-named junction or link
+    // inside a library from exposing an application secret with a different extension.
+    if let Some(resolved) = normalised(path) {
+        return content_type(Path::new(&resolved)) != "application/octet-stream";
+    }
+    true // a configured network share is intentionally compared lexically
 }
 
 pub fn content_type(path: &Path) -> &'static str {
@@ -143,6 +163,7 @@ pub fn content_type(path: &Path) -> &'static str {
         Some("mkv") => "video/x-matroska",
         Some("webm") => "video/webm",
         Some("mov") => "video/quicktime",
+        Some("avi") => "video/x-msvideo",
         Some("png") => "image/png",
         Some("jpg") | Some("jpeg") => "image/jpeg",
         _ => "application/octet-stream",
@@ -195,6 +216,11 @@ fn is_timeline_chunk(path: &Path) -> bool {
 /// `http://media.localhost/<percent-encoded absolute path>`: the file, honouring a byte range so a
 /// clip of any size streams into <video> and seeking works.
 pub fn serve(data_root: &Path, request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    if let Some(origin) = request.headers().get("origin") {
+        if !matches!(origin.to_str(), Ok("http://tauri.localhost" | "https://tauri.localhost" | "tauri://localhost")) {
+            return tauri::http::Response::builder().status(403).body(Vec::new()).unwrap();
+        }
+    }
     let respond = |status: u16| tauri::http::Response::builder()
         .status(status)
         .header("Access-Control-Allow-Origin", "*")
@@ -349,7 +375,8 @@ fn validate_media_read(data_root: &Path, args: &[String]) -> Result<(), String> 
         }
         "--media-thumb" if (3..=4).contains(&args.len()) => {
             let target = Path::new(&args[2]);
-            if !is_allowed(data_root, target)
+            let cache = data_root.join("thumbnails");
+            if !within(data_root, &cache) || !within(&cache, target)
                 || !matches!(target.extension().and_then(|e| e.to_str()), Some("jpg" | "jpeg"))
                 || !args.get(3).map_or(true, |v| v.parse::<u32>().is_ok()) {
                 return Err(invalid());
@@ -504,6 +531,27 @@ pub struct Exports {
 /// No page needs more reads at once than it has places for (two keyframe reads and one peaks read).
 /// The bound is what keeps a page that never cancels from leaving a process per name behind.
 const MAX_READS: usize = 8;
+// Export children may each use a hardware encoder, substantial RAM and disk throughput.
+const MAX_EXPORTS: usize = 2;
+
+fn output_key(path: &Path) -> Option<String> {
+    normalised(path).or_else(|| lexical(path))
+}
+
+fn export_slot(exports: &Exports, running: &HashMap<u64, (std::process::Child, String)>,
+               output: &str) -> Result<(), String> {
+    if exports.closing.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("cancelled".into());
+    }
+    if running.len() >= MAX_EXPORTS {
+        return Err("too many media exports are running".into());
+    }
+    let key = output_key(Path::new(output));
+    if running.values().any(|(_, existing)| output_key(Path::new(existing)) == key) {
+        return Err("another export is already writing that file".into());
+    }
+    Ok(())
+}
 
 /// How many early cancels are remembered. The page names each read in order (`media-1`, `media-2`…), so
 /// the names it cancels ahead of their run are the few it has just asked for; anything older is a name
@@ -595,6 +643,12 @@ impl Drop for TimelineTemps {
     }
 }
 
+fn export_part_suffix(suffix: &str) -> bool {
+    let Some(rest) = suffix.strip_prefix("mp4.part-") else { return false };
+    let pid = rest.strip_suffix(".mp4").unwrap_or(rest);
+    !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn is_timeline_cache_name(name: &str) -> bool {
     let Some(rest) = name.strip_prefix("timeline-") else { return false };
     let Some((pid, rest)) = rest.split_once('-') else { return false };
@@ -602,8 +656,8 @@ fn is_timeline_cache_name(name: &str) -> bool {
     let Some((stamp, suffix)) = rest.split_once('.') else { return false };
     !pid.is_empty() && !id.is_empty() && !stamp.is_empty() &&
         [pid, id, stamp].iter().all(|part| part.bytes().all(|b| b.is_ascii_digit())) &&
-        ["mp4", "join-spec.json", "mp4.join.json", "export.log", "mp4.part", "mp4.part.mp4",
-         "mp4.buffrx-audio.json"].contains(&suffix)
+        (["mp4", "join-spec.json", "mp4.join.json", "export.log", "mp4.part", "mp4.part.mp4",
+         "mp4.buffrx-audio.json"].contains(&suffix) || export_part_suffix(suffix))
 }
 
 /// The editor is single-instance. At startup no older editor can still use these private copies.
@@ -633,7 +687,7 @@ pub fn cleanup_timeline_cache(data_root: &Path) {
             let valid_part = name.to_str().and_then(|n| n.strip_prefix("part-"))
                 .and_then(|n| n.split_once('.')).map(|(index, suffix)|
                     !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()) &&
-                    ["mp4", "mp4.part", "mp4.part.mp4"].contains(&suffix)
+                    (["mp4", "mp4.part", "mp4.part.mp4"].contains(&suffix) || export_part_suffix(suffix))
                 ).unwrap_or(false);
             if valid_part && file.file_type().map(|t| t.is_file()).unwrap_or(false) {
                 let _ = std::fs::remove_file(file.path());
@@ -647,10 +701,10 @@ pub fn cleanup_timeline_cache(data_root: &Path) {
 
 fn start_managed(exports: &Exports, id: u64, mut child: std::process::Child, output: String) -> Result<(), String> {
     let mut running = exports.running.lock().unwrap();
-    if exports.closing.load(std::sync::atomic::Ordering::Acquire) {
+    if let Err(error) = export_slot(exports, &running, &output) {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("cancelled".into());
+        return Err(error);
     }
     running.insert(id, (child, output));
     Ok(())
@@ -782,7 +836,7 @@ pub fn merge_timeline(data_root: &Path, exports: &Exports, files: Vec<String>) -
 
 /// Starts an export in its own engine process. Progress arrives as `media-progress {id, value}`, the
 /// end as `media-done {id, ok, output, encoder, error}`.
-pub fn start_export(app: AppHandle, data_root: &Path, exports: Arc<Exports>, job: Value) -> Result<u64, String> {
+pub fn start_export(app: AppHandle, data_root: &Path, exports: Arc<Exports>, mut job: Value) -> Result<u64, String> {
     let input = job.get("input").and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let output = job.get("output").and_then(|v| v.as_str()).unwrap_or_default().to_string();
     // A join names its clips under `inputs`; a single save keeps using `input`. Every path is checked
@@ -805,11 +859,25 @@ pub fn start_export(app: AppHandle, data_root: &Path, exports: Arc<Exports>, job
     if (!input.is_empty() && !is_allowed_to_read(data_root, Path::new(&input))) || !inputs_allowed {
         return Err("that file is outside the BuffrX folders".into());
     }
-    if !is_allowed(data_root, Path::new(&output)) {
-        return Err("that file is outside the BuffrX folders".into());
+    let target = Path::new(&output);
+    if !is_allowed(data_root, target) || !content_type(target).starts_with("video/") {
+        return Err("that video output is outside the BuffrX folders".into());
     }
-    if let Some(parent) = Path::new(&output).parent() {
-        let _ = std::fs::create_dir_all(parent);
+    if target.file_name().map_or(true, |name| name.to_string_lossy().to_ascii_lowercase().contains(".part")) {
+        return Err("invalid export filename".into());
+    }
+    let replace = job.get("replace_original").and_then(Value::as_bool).unwrap_or(false);
+    if replace && (input.is_empty() || !inputs.is_empty() || output_key(Path::new(&input)) != output_key(target)) {
+        return Err("only the original single input may be replaced".into());
+    }
+    if !replace {
+        // The final move in the native exporter also uses fail-if-exists, protecting against
+        // outputs claimed between validation and completion by a different editor process.
+        job["fail_if_exists"] = Value::Bool(true);
+        if target.exists() { return Err("that output already exists".into()); }
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let id = {
         let mut next = exports.next.lock().unwrap();
@@ -835,6 +903,13 @@ pub fn start_export(app: AppHandle, data_root: &Path, exports: Arc<Exports>, job
         return Err(error.to_string());
     }
     drop(job_file);
+    // Hold the registry through the check and spawn. Close/cancel cannot miss a newly
+    // created process, and no second job can start with the same staging filenames.
+    let mut running = exports.running.lock().unwrap();
+    if let Err(error) = export_slot(&exports, &running, &output) {
+        let _ = std::fs::remove_file(&job_path);
+        return Err(error);
+    }
     let mut child = match engine_command()
         .arg("--media-export")
         .arg(&job_path)
@@ -848,7 +923,8 @@ pub fn start_export(app: AppHandle, data_root: &Path, exports: Arc<Exports>, job
         }
     };
     let stdout = child.stdout.take();
-    exports.running.lock().unwrap().insert(id, (child, output.clone()));
+    running.insert(id, (child, output.clone()));
+    drop(running);
     let exports_done = exports.clone();
     std::thread::spawn(move || {
         let mut last = String::new();
@@ -861,9 +937,10 @@ pub fn start_export(app: AppHandle, data_root: &Path, exports: Arc<Exports>, job
                 }
             }
         }
-        let cancelled = exports_done.running.lock().unwrap().remove(&id).is_none();
+        let result = wait_managed(&exports_done, id, None, std::time::Duration::from_secs(10));
+        let cancelled = matches!(&result, Err(error) if error == "cancelled");
         let _ = std::fs::remove_file(&job_path);
-        let ok = last.starts_with("EXPORT_OK");
+        let ok = last.starts_with("EXPORT_OK") && result.is_ok();
         let encoder = last.split_whitespace().find_map(|w| w.strip_prefix("encoder=")).unwrap_or("").to_string();
         let error = if cancelled {
             "cancelled".to_string()
@@ -1018,9 +1095,10 @@ pub fn cancel_export(exports: &Exports, id: u64) {
         let _ = child.kill();
         let _ = child.wait();
         restore_cancelled_replace(&output, engine_pid);
-        let _ = std::fs::remove_file(format!("{output}.part"));
+        let part = format!("{output}.part-{engine_pid}");
+        let _ = std::fs::remove_file(&part);
         if let Some(ext) = Path::new(&output).extension().and_then(|e| e.to_str()) {
-            let _ = std::fs::remove_file(format!("{output}.part.{ext}"));
+            let _ = std::fs::remove_file(format!("{part}.{ext}"));
         }
     }
 }
@@ -1081,7 +1159,7 @@ mod tests {
     fn media_audio_output_is_confined_to_its_cache() {
         let root = std::env::temp_dir().join(format!("buffrx-audio-output-test-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let input = root.join("clip.mp4");
+        let input = root.join("clips").join("clip.mp4");
         let cache = root.join("cache").join("audio");
         let command = |output: &Path| vec!["--media-audio".into(), input.to_string_lossy().into_owned(),
                                            "0".into(), output.to_string_lossy().into_owned()];
@@ -1090,6 +1168,24 @@ mod tests {
         assert!(validate_media_read(&root, &command(&cache.join("unrelated.m4a"))).is_err());
         assert!(validate_media_read(&root, &command(Path::new("relative.m4a"))).is_err());
         std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn media_scheme_refuses_private_state_and_other_origins() {
+        let root = std::env::temp_dir().join(format!("buffrx-media-private-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("clips")).unwrap();
+        let secret = root.join("config.json");
+        let clip = root.join("clips").join("clip.mp4");
+        std::fs::write(&secret, b"private").unwrap();
+        std::fs::write(&clip, b"video").unwrap();
+        let uri = |path: &Path| format!("/{}", path.to_string_lossy().replace('\\', "/"));
+        assert_eq!(serve(&root, &request(uri(&secret))).status(), 403);
+        assert!(!is_allowed(&root, &root.join("clips").join("share.json")));
+        assert!(!is_allowed(&root, &root.join("clips").join("clip.mp4:secret.mp4")));
+        let mut foreign = request(uri(&clip));
+        foreign.headers_mut().insert("origin", "https://example.org".parse().unwrap());
+        assert_eq!(serve(&root, &foreign).status(), 403);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1107,7 +1203,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buffrx-media-piece-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let file = root.join("chunk.mp4");
+        let file = root.join("clips").join("chunk.mp4");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, (0u8..20).collect::<Vec<_>>()).unwrap();
         let path = file.to_string_lossy().replace('\\', "/");
 
@@ -1138,7 +1235,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buffrx-media-range-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let file = root.join("chunk.mp4");
+        let file = root.join("clips").join("chunk.mp4");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, (0u8..20).collect::<Vec<_>>()).unwrap();
         let path = file.to_string_lossy().replace('\\', "/");
         let mut request = request(format!("/{path}"));
@@ -1155,7 +1253,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("buffrx-media-tail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let file = root.join("chunk.mp4");
+        let file = root.join("clips").join("chunk.mp4");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, (0u8..20).collect::<Vec<_>>()).unwrap();
         let path = file.to_string_lossy().replace('\\', "/");
         let mut request = request(format!("/{path}"));
@@ -1370,6 +1469,21 @@ mod tests {
             assert!(held.lock().unwrap().is_none() || refused, "round {round}: a child was left running after the close");
             end(&held);
         }
+    }
+
+    #[test]
+    fn an_export_output_has_one_owner_and_the_registry_is_bounded() {
+        let exports = Exports::default();
+        let root = std::env::temp_dir();
+        let first = root.join("buffrx-export-registry-a.mp4").to_string_lossy().into_owned();
+        let second = root.join("buffrx-export-registry-b.mp4").to_string_lossy().into_owned();
+        start_managed(&exports, 1, slow_read_child(), first.clone()).unwrap();
+        assert!(start_managed(&exports, 2, slow_read_child(), first.to_uppercase()).is_err());
+        start_managed(&exports, 3, slow_read_child(), second).unwrap();
+        assert!(start_managed(&exports, 4, slow_read_child(), "too-many.mp4".into()).is_err());
+        cancel_all(&exports);
+        assert!(exports.running.lock().unwrap().is_empty());
+        assert!(start_managed(&exports, 5, slow_read_child(), first).is_err());
     }
 
     #[test]

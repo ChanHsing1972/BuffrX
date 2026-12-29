@@ -1217,7 +1217,9 @@ int64_t system_free_memory_mb() {
   MEMORYSTATUSEX status{};
   status.dwLength = sizeof(status);
   if (!GlobalMemoryStatusEx(&status)) return -1;
-  return static_cast<int64_t>(status.ullAvailPhys) / (1024 * 1024);
+  // A process can fail to commit memory even when physical pages are still available.
+  // The smaller reading is the headroom relevant to further encoder/ring allocations.
+  return static_cast<int64_t>(std::min(status.ullAvailPhys, status.ullAvailPageFile)) / (1024 * 1024);
 }
 
 namespace {
