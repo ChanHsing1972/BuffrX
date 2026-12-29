@@ -17,14 +17,17 @@ import { Icon } from '../components/icons'
 import { Button, IconButton, Slider, Spinner } from '../components/ui'
 import { engine, type MediaItem, type TimelineFootage } from '../lib/api'
 import { mediaUrl, onShell, shell, transport } from '../lib/bridge'
+import { videoColorFromEngine } from '../lib/convert'
 import { duration, stem } from '../lib/format'
 import { t, tf } from '../lib/i18n'
+import { isHdrClassification } from '../lib/hdr-export'
 import { runEngine } from '../lib/media'
 import { ambientDue, chromeShouldHide, clampSeek, previewCommand, proxyStep, wheelSeek, type PreviewCommand } from '../lib/preview'
 import { attempt, toast } from '../lib/store'
 import { CLIP_DEFAULT_MS, sessionIdOf, type TimelineSession } from '../lib/timeline/model'
 import { close, isFullscreen, setFullscreen, titlebarMouseDown } from '../lib/window'
-import { TimelinePlayer, type PlayerState } from '../timeline/player'
+import { TimelinePlayer, type FallbackStatus, type PlayerState } from '../timeline/player'
+import { createTimelineSdrProxy } from '../timeline/proxy'
 import './preview.css'
 
 export interface Info {
@@ -34,6 +37,7 @@ export interface Info {
   height: number
   sample_aspect_ratio: number
   video_codec: string
+  video_color?: unknown
 }
 
 /** What the window's keys drive, whichever picture is on screen. */
@@ -110,7 +114,7 @@ function Frame() {
   return <div className="preview-frame" aria-hidden />
 }
 
-function TopChrome({ name, temporary, counter, actions, hidden, onHover, onActivity, onDrag, embedded }: {
+function TopChrome({ name, temporary, counter, actions, hidden, onHover, onActivity, onDrag, embedded, hdr }: {
   name: string
   temporary?: boolean
   counter?: string
@@ -120,6 +124,7 @@ function TopChrome({ name, temporary, counter, actions, hidden, onHover, onActiv
   onActivity: () => void
   onDrag: (event: React.MouseEvent) => void
   embedded?: boolean
+  hdr?: boolean
 }) {
   return (
     <>
@@ -131,7 +136,8 @@ function TopChrome({ name, temporary, counter, actions, hidden, onHover, onActiv
         onPointerLeave={() => onHover(false)}
         onPointerMove={onActivity}
       >
-        {temporary && <span className="preview-chip preview-chip-quiet">{t('temporary')}</span>}
+        {temporary && <span className="preview-chip preview-chip-quiet">{t("temporary")}</span>}
+        {hdr && <span className="preview-chip preview-chip-hdr">HDR</span>}
         <span className="preview-name" title={name}>{name}</span>
         {counter && <span className="preview-count">{counter}</span>}
       </div>
@@ -149,7 +155,7 @@ function TopChrome({ name, temporary, counter, actions, hidden, onHover, onActiv
   )
 }
 
-function Transport({ playing, at, span, onToggle, onSeek, onSkip, volume, muted, onVolume, onMute, fullscreen, onFullscreen, hidden, onHover, onActivity, embedded }: {
+function Transport({ playing, at, span, onToggle, onSeek, onSkip, volume, muted, onVolume, onMute, fullscreen, onFullscreen, hidden, onHover, onActivity }: {
   playing: boolean
   at: number
   span: number
@@ -161,11 +167,10 @@ function Transport({ playing, at, span, onToggle, onSeek, onSkip, volume, muted,
   onVolume: (value: number) => void
   onMute: () => void
   fullscreen: boolean
-  onFullscreen: () => void
+  onFullscreen?: () => void
   hidden: boolean
   onHover: (on: boolean) => void
   onActivity: () => void
-  embedded?: boolean
 }) {
   const [scrub, setScrub] = useState<number | null>(null)
   // Where the pointer is over the seek bar, as a share of it: the time under it is named above it before it is pressed.
@@ -231,7 +236,7 @@ function Transport({ playing, at, span, onToggle, onSeek, onSkip, volume, muted,
         onChange={(value) => onVolume(value / 100)}
         onCommit={(value) => onVolume(value / 100)}
       />
-      {!embedded && <IconButton
+      {onFullscreen && <IconButton
         icon={fullscreen ? 'compact' : 'expand'}
         label={fullscreen ? t('Exit fullscreen') : t('Fullscreen')}
         onPress={onFullscreen}
@@ -260,13 +265,13 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
   siblings: boolean
   control: MutableRefObject<Control | null>
   fullscreen: boolean
-  onFullscreen: () => void
+  onFullscreen?: () => void
   onStep: (delta: number) => void
   embedded?: boolean
   /** The controls stay on screen while it plays: a clip inside another window has no idle pointer to read. */
   persistent?: boolean
   /** Reports when the picture can play, or cannot be shown here (the panel's clip page listens). */
-  onState?: (state: 'ready' | 'broken') => void
+  onState?: (state: 'ready' | 'broken', why?: string, path?: string) => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
   const ambient = useRef<HTMLCanvasElement>(null)
@@ -286,24 +291,32 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
   const [proxyError, setProxyError] = useState('')
   const starting = useRef(false)
   const pending = useRef<number | null>(null)
-  // Only the editor's process has the bridge that makes a preview copy; the panel's page plays what
-  // WebView2 itself can decode, and says so when it cannot.
-  const canProxy = transport === 'tauri'
-  const probe = details === undefined ? 'loading' : details === 'failed' ? 'failed' : 'ready'
+  // The editor's process and the panel's engine both make a preview copy. The panel has no probe of
+  // its own: the engine reads the file's shape when it makes the copy.
+  const canProxy = transport === 'tauri' || transport === 'webview'
+  const probe = details === undefined ? (transport === 'webview' ? 'ready' : 'loading') : details === 'failed' ? 'failed' : 'ready'
+  const hdr = details !== undefined && details !== 'failed' &&
+    isHdrClassification(videoColorFromEngine(details.video_color).classification)
   const step = proxyStep(needsProxy, canProxy, probe)
   const source = mediaUrl(proxy ?? path)
-  // A file outside the folders the page may read has no URL at all: say so instead of waiting.
+  // A file outside the folders the page may read has no URL at all. The panel's page can still play a copy made in a
+  // folder it does read; anywhere else it says so instead of waiting.
   const noSource = transport !== 'mock' && !source
-  const broken = failed || noSource || proxyError !== ''
+  const copyInstead = noSource && kind === 'clip' && transport === 'webview' && proxy === null
+  const broken = failed || (noSource && !copyInstead) || proxyError !== ''
+  const playError = useRef('')
   const chrome = useChrome(playing, kind !== 'clip' || broken)
   const hiddenChrome = chrome.hidden && !persistent
 
   useEffect(() => {
-    if (ready) onState?.('ready')
-  }, [ready, onState])
+    if (copyInstead) setNeedsProxy(true)
+  }, [copyInstead])
   useEffect(() => {
-    if (broken) onState?.('broken')
-  }, [broken, onState])
+    if (ready) onState?.('ready', '', path)
+  }, [ready, onState, path])
+  useEffect(() => {
+    if (broken) onState?.('broken', proxyError || playError.current || (noSource ? 'no address the page may read' : 'the file could not be read'), path)
+  }, [broken, onState, path])
 
   const drawAmbient = useCallback(() => {
     const element = video.current
@@ -342,7 +355,7 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
   }, [step])
 
   useEffect(() => {
-    if (step !== 'prepare' || starting.current || proxy || !details || details === 'failed') return
+    if (step !== 'prepare' || starting.current || proxy || details === 'failed' || (!details && transport !== 'webview')) return
     starting.current = true
     let live = true
     const offs: (() => void)[] = []
@@ -378,12 +391,7 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
     )
     setPreparing(true)
     setProxyError('')
-    void shell<{ output: string; id?: number; cached?: boolean }>('preview_proxy', {
-      input: path,
-      width: details.width,
-      height: details.height,
-      sar: details.sample_aspect_ratio,
-    })
+    void shell<{ output: string; id?: number; cached?: boolean }>('preview_proxy', { input: path })
       .then((result) => {
         if (!live) {
           if (result.id) void shell('media_cancel', { id: result.id }).catch(() => undefined)
@@ -422,10 +430,6 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
       starting.current = false
     }
   }, [step, proxy, details, path])
-
-  useEffect(() => {
-    setReady(false)
-  }, [proxy])
 
   useEffect(() => {
     if (kind !== 'clip') {
@@ -492,7 +496,15 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
     element.muted = !element.muted
     setMuted(element.muted)
   }
-  const clicks = usePictureClicks(toggle, onFullscreen, kind === 'clip' && !broken && !preparing)
+  const pictureFailed = (element: HTMLVideoElement) => {
+    playError.current = element.error ? `video error ${element.error.code} ${element.error.message}` : 'no picture was decoded'
+    element.pause()
+    setReady(false)
+    setPlaying(false)
+    if (proxy) setFailed(true)
+    else setNeedsProxy(true)
+  }
+  const clicks = usePictureClicks(toggle, onFullscreen ?? (() => {}), kind === 'clip' && !broken && !preparing)
 
   return (
     <div
@@ -508,7 +520,7 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
       <div className="preview-scrim" aria-hidden />
       <div className="preview-picture" onClick={clicks.onClick} onDoubleClick={clicks.onDoubleClick}>
         {kind === 'clip' ? (
-          !broken && (
+          !broken && !copyInstead && (!needsProxy || proxy !== null) && (
             <video
               ref={video}
               src={source}
@@ -518,10 +530,14 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
               style={{ viewTransitionName: 'clip-pane', opacity: ready ? 1 : 0, transition: 'opacity var(--bx-dur-base) var(--bx-ease-out)' }}
               onLoadedMetadata={(event) => {
                 setSpan(event.currentTarget.duration * 1000)
-                setReady(true)
-                drawAmbient()
               }}
-              onLoadedData={() => {
+              onLoadedData={(event) => {
+                const element = event.currentTarget
+                // WebView2 can load the audio while silently declining the clip's video track.
+                if (!element.videoWidth || !element.videoHeight) {
+                  pictureFailed(element)
+                  return
+                }
                 setReady(true)
                 drawAmbient()
               }}
@@ -539,10 +555,7 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
                 setMuted(event.currentTarget.muted)
                 setVolume(event.currentTarget.volume)
               }}
-              onError={() => {
-                if (proxy) setFailed(true)
-                else setNeedsProxy(true)
-              }}
+              onError={(event) => pictureFailed(event.currentTarget)}
             />
           )
         ) : (
@@ -599,6 +612,7 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
       )}
       <TopChrome
         name={stem(path)}
+        hdr={hdr}
         counter={counter}
         actions={actions}
         embedded={embedded}
@@ -648,7 +662,6 @@ export function ClipView({ path, kind, details, actions, counter, siblings, cont
           hidden={hiddenChrome}
           onHover={chrome.setHovering}
           onActivity={chrome.reveal}
-          embedded={embedded}
         />
       )}
     </div>
@@ -660,6 +673,7 @@ function SessionView({ id, fullscreen, onFullscreen }: { id: string; fullscreen:
   const [footage, setFootage] = useState<TimelineFootage | null>(null)
   const [error, setError] = useState('')
   const [state, setState] = useState<PlayerState>('buffering')
+  const [sdr, setSdr] = useState<FallbackStatus>({ active: false, converting: false, progress: 0, sdr: false })
   const [playing, setPlaying] = useState(false)
   const [at, setAt] = useState(0)
   const [volume, setVolume] = useState(1)
@@ -727,7 +741,16 @@ function SessionView({ id, fullscreen, onFullscreen }: { id: string; fullscreen:
       availableEndMs: footage.availableEndMs,
       chunks: footage.chunks,
     }
-    const instance = new TimelinePlayer(element, { onState: (next) => setState(next) })
+    const proxy = createTimelineSdrProxy({
+      invoke: (command, args) => shell(command, args),
+      listen: async (event, handler) => onShell(event, handler),
+    })
+    setSdr({ active: false, converting: false, progress: 0, sdr: false })
+    const instance = new TimelinePlayer(element, {
+      onState: (next) => setState(next),
+      fallback: (chunk, signal, onProgress) => proxy.prepare(chunk, signal, onProgress),
+      onFallback: (status) => setSdr(status),
+    })
     player.current = instance
     void instance
       .load(session, Math.max(session.availableStartMs, session.availableEndMs - CLIP_DEFAULT_MS))
@@ -748,6 +771,7 @@ function SessionView({ id, fullscreen, onFullscreen }: { id: string; fullscreen:
       element.removeEventListener('play', onPlay)
       element.removeEventListener('pause', onPause)
       instance.close()
+      proxy.close()
       player.current = null
       seekVersion.current += 1
       seekPending.current = false
@@ -865,7 +889,9 @@ function SessionView({ id, fullscreen, onFullscreen }: { id: string; fullscreen:
       <IconButton icon="folder" label={t('Show the footage in its folder')} onPress={() => void attempt(t('The folder did not open'), () => engine.timelineFolder(id))} />
     </>
   )
-  const status = state === 'buffering' ? t('Loading…') : state === 'codec' ? t('Windows cannot decode this here') : state === 'error' ? t('The footage stopped playing') : ''
+  const status = sdr.converting ? 'Preparing preview…'
+    : sdr.sdr ? 'SDR preview'
+    : state === 'buffering' ? 'Loading…' : state === 'codec' ? 'Windows cannot decode this here' : state === 'error' ? 'The footage stopped playing' : ''
 
   return (
     <div className="preview-root" data-idle={chrome.hidden && playing} onPointerMove={chrome.reveal}>
@@ -916,6 +942,7 @@ function SessionView({ id, fullscreen, onFullscreen }: { id: string; fullscreen:
       <TopChrome
         name={footage?.title || t('Timeline')}
         temporary
+        hdr={Boolean(footage?.hdr)}
         actions={actions}
         hidden={chrome.hidden}
         onHover={chrome.setHovering}
@@ -991,8 +1018,8 @@ export function Preview({ onEdit }: { onEdit: (files: string[]) => void }) {
     void runEngine(['--media-info', path])
       .then((raw) => {
         if (!live) return
-        const data = raw as { ok: boolean; duration: number; bytes: number; width: number; height: number; sample_aspect_ratio: number; video_codec: string }
-        setInfo((all) => ({ ...all, [path]: data.ok ? { duration: data.duration, bytes: data.bytes, width: data.width, height: data.height, sample_aspect_ratio: data.sample_aspect_ratio, video_codec: data.video_codec } : 'failed' }))
+        const data = raw as { ok: boolean; duration: number; bytes: number; width: number; height: number; sample_aspect_ratio: number; video_codec: string; video_color?: unknown }
+        setInfo((all) => ({ ...all, [path]: data.ok ? { duration: data.duration, bytes: data.bytes, width: data.width, height: data.height, sample_aspect_ratio: data.sample_aspect_ratio, video_codec: data.video_codec, video_color: data.video_color } : 'failed' }))
       })
       .catch(() => live && setInfo((all) => ({ ...all, [path]: 'failed' })))
     return () => {
@@ -1087,8 +1114,15 @@ export function Preview({ onEdit }: { onEdit: (files: string[]) => void }) {
         label={t('Copy to clipboard')}
         onPress={() => void attempt(t('Not copied'), () => engine.copy([path])).then((r) => r !== undefined && toast('success', current.kind === 'clip' ? t('Clip copied') : t('Image copied'), t('Paste it into Discord, a chat or a folder')))}
       />
-      <IconButton icon="folder" label={t('Show in folder')} onPress={() => void attempt(t('The folder did not open'), () => engine.reveal(current))} />
-      <IconButton icon="external" label={t('Open in the default app')} onPress={() => void attempt(t('The file did not open'), () => engine.open(current))} />
+      <IconButton icon="folder" label={t("Show in folder")} onPress={() => void attempt('The folder did not open', () => engine.reveal(current))} />
+      <IconButton icon="external" label={t("Open in the default app")} onPress={() => void attempt('The file did not open', () => engine.open(current))} />
+      {current.kind === 'screenshot' && (
+        <IconButton
+          icon={fullscreen ? 'compact' : 'expand'}
+          label={t(fullscreen ? 'Exit fullscreen' : 'Fullscreen')}
+          onPress={() => void flip()}
+        />
+      )}
     </>
   )
 

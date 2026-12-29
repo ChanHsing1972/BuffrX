@@ -1,7 +1,7 @@
 // How numbers read in the interface. Rewind's conventions: "0:42", "12:46 PM" today / "Oct 12" before,
 // sizes in lowercase kb / mb / gb.
 
-import { t, tf } from './i18n.core.ts'
+import { language, t, tf } from './i18n.core.ts'
 
 export function duration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0:00'
@@ -46,7 +46,7 @@ export function day(unixSeconds: number): string {
   const yesterday = new Date(now)
   yesterday.setDate(now.getDate() - 1)
   if (date.toDateString() === yesterday.toDateString()) return t('Yesterday')
-  return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return date.toLocaleDateString(language(), { month: 'short', day: 'numeric' })
 }
 
 export function when(unixSeconds: number): string {

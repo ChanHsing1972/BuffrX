@@ -53,9 +53,8 @@ function App() {
     )
   }, [mode.view, activeLanguage])
   return (
-    // A language switch redraws the whole page in the new words; the editor's unsaved edit is kept in
-    // the engine, so a remount reads it back rather than losing it.
-    <React.Fragment key={activeLanguage}>
+    // Keep the editor mounted: its unsaved sequence and undo history live in this window.
+    <React.Fragment>
       <Suspense fallback={null}>
         {mode.view === 'preview' ? <Preview onEdit={edit} /> : <Editor initialFiles={mode.files} />}
       </Suspense>

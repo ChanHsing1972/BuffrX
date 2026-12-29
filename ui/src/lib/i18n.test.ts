@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { language, resolveLanguage, setLanguage, subscribe, t } from './i18n.core.ts'
+import { language, resolveLanguage, setLanguage, subscribe, t, tf } from './i18n.core.ts'
 
 test('automatic language follows the browser locale and explicit choices override it', () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
@@ -23,6 +23,9 @@ test('language changes notify listeners and update translated text', () => {
   try {
     assert.equal(setLanguage('zh-CN'), original !== 'zh-CN')
     assert.equal(t('Save'), '保存')
+    assert.equal(t('constructor'), 'constructor')
+    assert.equal(t('Keep HDR'), '保留 HDR')
+    assert.equal(tf('Volume of {0}', { 0: '游戏 $&' }), '游戏 $& 的音量')
     assert.equal(setLanguage('zh-CN'), false)
     assert.equal(setLanguage('en'), true)
     assert.equal(t('Save'), 'Save')

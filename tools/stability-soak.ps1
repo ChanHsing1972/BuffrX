@@ -42,9 +42,11 @@ foreach ($action in @('save', 'quick', 'screenshot', 'record', 'toggle_ui', 'vie
 if ($Timeline) { $config.timeline_minutes = 30; $config.timeline_everywhere = $false }
 [IO.File]::WriteAllText((Join-Path $data 'config.json'), ($config | ConvertTo-Json), $utf8)
 $savedEnv = @{}
-foreach ($name in @('BUFFRX_DATA_ROOT', 'BUFFRX_PIPE', 'BUFFRX_TEST_NO_DIALOGS', 'BUFFRX_TEST_FREEZE_VIDEO', 'BUFFRX_TEST_TIMELINE_GAME')) {
+foreach ($name in @('PATH', 'BUFFRX_DATA_ROOT', 'BUFFRX_PIPE', 'BUFFRX_TEST_NO_DIALOGS', 'BUFFRX_TEST_FREEZE_VIDEO', 'BUFFRX_TEST_TIMELINE_GAME')) {
   $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
+# The synthetic window runs from build, outside the runtime DLL directory.
+$env:PATH = $bin + ';' + $env:PATH
 $env:BUFFRX_DATA_ROOT = $data
 $env:BUFFRX_PIPE = "buffrx-soak-$id"
 $env:BUFFRX_TEST_NO_DIALOGS = '1'
@@ -159,7 +161,7 @@ try {
       CpuSeconds = [math]::Round($engine.TotalProcessorTime.TotalSeconds, 2)
     }
     $samples.Add($row)
-    $row | Export-Csv -LiteralPath (Join-Path $data 'samples.csv') -Append -NoTypeInformation
+    $row | Export-Csv -LiteralPath (Join-Path $data 'samples.csv') -Append
     Write-Host ("{0:N0}s {1} fps={2} ring={3:N1}s private={4}MiB" -f $elapsed, $row.State, $row.CaptureFps, $row.RingSeconds, $row.PrivateMiB)
     if ($elapsed - $lastHealthy -gt 30) { throw 'Capture was unavailable for more than 30 seconds.' }
     if ($Timeline -and $elapsed - $lastTimelineWriting -gt 30) { throw 'Timeline stopped writing for more than 30 seconds.' }
@@ -199,8 +201,8 @@ try {
     $timer.Restart()
     $savedRange = Ask 'timeline.save' @{ start_ms = ($end - 10000); end_ms = $end } 180000
     if (-not $savedRange.file) { throw 'The Timeline range was not saved.' }
-    if ([IO.Path]::GetFileName($savedRange.file) -notlike 'BuffrX present loop Timeline *') {
-      throw "The default Timeline name does not start with the captured window: $($savedRange.file)"
+    if ([IO.Path]::GetFileName($savedRange.file) -notlike "$([IO.Path]::GetFileNameWithoutExtension($target.exe)) Timeline *") {
+      throw "The default Timeline name does not start with the captured program name: $($savedRange.file)"
     }
     Write-Host "Timeline range saved in $($timer.ElapsedMilliseconds)ms."
     $saves++

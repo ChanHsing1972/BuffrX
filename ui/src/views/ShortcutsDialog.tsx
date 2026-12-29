@@ -24,7 +24,7 @@ export function ShortcutsDialog({ isOpen, onClose }: { isOpen: boolean; onClose:
                   {group.items.map((row) => (
                     <div key={row.keys} className="flex items-baseline justify-between gap-3">
                       <dt className="min-w-0 text-[13px] leading-snug text-ink">{t(row.label)}</dt>
-                      <dd className="num shrink-0 whitespace-nowrap border border-line-strong bg-canvas px-1.5 text-[12px] leading-[18px] text-muted">{row.keys}</dd>
+                      <dd className="num shrink-0 whitespace-nowrap border border-line-strong bg-canvas px-1.5 text-[12px] leading-[18px] text-muted">{t(row.keys)}</dd>
                     </div>
                   ))}
                 </dl>

@@ -70,7 +70,9 @@ target_link_libraries(buffrx-imgui PUBLIC d3d11 dxgi dcomp d3dcompiler dwmapi im
 
 # ---------------------------------------------------------------- engine
 add_executable(buffrx-engine
+  src/engine/clean_restart.cpp
   src/engine/main.cpp
+  src/engine/audio_silence.cpp
   src/engine/engine.rc
   src/engine/benchmark.cpp
   src/engine/buffer_watch.cpp
@@ -87,9 +89,14 @@ add_executable(buffrx-engine
   src/engine/gamepad_poll.cpp
   src/engine/gpu.cpp
   src/engine/library.cpp
+  src/engine/library_layout.cpp
+  src/engine/anticheat.cpp
   src/engine/library_media.cpp
   src/engine/media.cpp
+  src/engine/media_sound.cpp
+  src/engine/media_color.cpp
   src/engine/media_export.cpp
+  src/engine/media_preview.cpp
   src/engine/media_math.cpp
   src/engine/encoder_choice.cpp
   src/engine/save_filing.cpp
@@ -97,6 +104,12 @@ add_executable(buffrx-engine
   src/engine/stitch_plan.cpp
   src/engine/mp4_edit.cpp
   src/engine/obs_host.cpp
+  src/engine/obs_host_speed.cpp
+  src/engine/speed_check.cpp
+  src/engine/speed_probe.cpp
+  src/engine/test_encoder.cpp
+  src/engine/multi_monitor_layout.cpp
+  src/engine/obs_host_capture_recovery.cpp
   src/engine/audio_sessions.cpp
   src/engine/audio_watch.cpp
   src/engine/process_audio_source.cpp
@@ -104,6 +117,7 @@ add_executable(buffrx-engine
   src/engine/rec_mark.cpp
   src/engine/crash_log.cpp
   src/engine/libobs_guard.cpp
+  src/engine/hook_files.cpp
   src/engine/platform.cpp
   src/engine/screenshot.cpp
   src/engine/session_store.cpp
@@ -125,6 +139,7 @@ add_executable(buffrx-engine
   src/engine/obs_host_dedupe.cpp
   src/engine/obs_host_controller.cpp
   src/engine/obs_host_compat.cpp
+  src/engine/compat_selftest.cpp
   src/engine/ring_disk.cpp
   src/engine/performance.cpp
   src/engine/video_probe.cpp
@@ -137,7 +152,9 @@ add_executable(buffrx-engine
   src/engine/ui/ui_panel.cpp
   src/engine/ui/ui_live.cpp
   src/engine/ui/ui_parts.cpp
+  src/engine/ui/ui_audio_diagram.cpp
   src/engine/ui/ui_settings.cpp
+  src/engine/ui/ui_sounds.cpp
   src/engine/ui/ui_store.cpp
   src/engine/ui/ui_theme.cpp
   src/engine/ui/ui_tray.cpp
@@ -162,7 +179,7 @@ target_link_libraries(buffrx-engine PRIVATE
   buffrx-imgui
   avformat avcodec avutil swscale avfilter
   user32 gdi32 shell32 advapi32 ole32 oleaut32 uuid comdlg32 shlwapi windowscodecs psapi wtsapi32 dxgi mmdevapi
-  d2d1 dwrite winmm crypt32 winhttp bcrypt
+  d2d1 dwrite winmm crypt32 winhttp bcrypt wintrust version avrt
 )
 # The engine is a console binary on purpose: --capture-smoke-test and --package-smoke-test print
 # machine-readable results, and the launcher starts it with CREATE_NO_WINDOW so no console flashes.
@@ -199,6 +216,8 @@ set(BUFFRX_TEST_SOURCES
   src/engine/gamepad.cpp
   src/engine/gpu.cpp
   src/engine/library.cpp
+  src/engine/library_layout.cpp
+  src/engine/anticheat.cpp
   src/engine/media_math.cpp
   src/engine/encoder_choice.cpp
   src/engine/save_filing.cpp
@@ -231,7 +250,7 @@ set(BUFFRX_TEST_SOURCES
   src/engine/ui/ui_bridge.cpp
   ${BUFFRX_SHARED_SOURCES}
 )
-add_executable(buffrx-tests tests/engine_tests.cpp ${BUFFRX_TEST_SOURCES})
+add_executable(buffrx-tests tests/engine_tests.cpp src/engine/clean_restart.cpp src/engine/crash_log.cpp ${BUFFRX_TEST_SOURCES})
 target_include_directories(buffrx-tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
 # The tests read ui/src/themes.css to hold the editor page to the engine's theme table.
 target_compile_definitions(buffrx-tests PRIVATE BUFFRX_SOURCE_DIR="${CMAKE_SOURCE_DIR}" BUFFRX_TEST_HOOKS)
@@ -240,6 +259,10 @@ target_link_libraries(buffrx-tests PRIVATE user32 gdi32 shell32 advapi32 ole32 c
 # The display-replan decisions run without libobs, a GPU or a window.
 add_executable(buffrx-display-tests tests/display_replan_tests.cpp)
 target_include_directories(buffrx-display-tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
+
+# The stitched all-displays layout: sizing, the fit to a canvas and the replan rule. Pure logic.
+add_executable(buffrx-multi-monitor-tests tests/multi_monitor_tests.cpp src/engine/multi_monitor_layout.cpp)
+target_include_directories(buffrx-multi-monitor-tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
 
 # The native panel's present recovery is pure logic on a simulated clock: a deferred frame's retry and its spent re-arms, the hold on
 # ordinary causes while a retry is owed, the device rebuild budget and the test faults. No window, no GPU, no libobs.
@@ -258,6 +281,10 @@ if(NOT BUFFRX_TESTS_ONLY)
 add_executable(buffrx-audio-fixture tests/audio_fixture.cpp)
 target_link_libraries(buffrx-audio-fixture PRIVATE ole32 mmdevapi user32)
 
+# Feasibility spike, never packaged: process-loopback EXCLUDE mode and per-session peak meters.
+add_executable(buffrx-audio-exclude-spike src/tools/audio_exclude_spike.cpp)
+target_link_libraries(buffrx-audio-exclude-spike PRIVATE ole32 mmdevapi user32 advapi32)
+
 add_executable(buffrx-audio-watch-tests tests/audio_watch_live_tests.cpp src/engine/audio_watch.cpp)
 target_include_directories(buffrx-audio-watch-tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(buffrx-audio-watch-tests PRIVATE ole32 mmdevapi user32 advapi32)
@@ -272,11 +299,44 @@ target_include_directories(buffrx-process-audio-tests PRIVATE
 # the engine does.
 target_compile_definitions(buffrx-process-audio-tests PRIVATE BUFFRX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_directories(buffrx-process-audio-tests PRIVATE "${BUFFRX_RUNTIME}/lib")
-target_link_libraries(buffrx-process-audio-tests PRIVATE obs ole32 mmdevapi user32 advapi32)
+target_link_libraries(buffrx-process-audio-tests PRIVATE obs ole32 mmdevapi user32 advapi32 avrt)
+
+# Issue #29: synthetic stereo channel test for the microphone Force Mono source flag in a private libobs
+# session. It has no live audio/capture devices or media files; the only canvas reset creates libobs's
+# main audio mix. The configure-time source check ties the test's flag transition to apply_mic_filters.
+set(BUFFRX_MIC_MONO_WIRING_OK 0)
+file(READ "${CMAKE_SOURCE_DIR}/src/engine/obs_host.cpp" BUFFRX_OBS_HOST_SOURCE)
+string(REGEX REPLACE "[ \t\r\n]+" "" BUFFRX_OBS_HOST_COMPACT "${BUFFRX_OBS_HOST_SOURCE}")
+string(FIND "${BUFFRX_OBS_HOST_COMPACT}"
+  "constuint32_tflags=obs_source_get_flags(mic_);constuint32_twanted=config.mic_mono?(flags|OBS_SOURCE_FLAG_FORCE_MONO):(flags&~static_cast<uint32_t>(OBS_SOURCE_FLAG_FORCE_MONO));if(wanted!=flags)obs_source_set_flags(mic_,wanted);"
+  BUFFRX_MIC_MONO_WIRING_AT)
+if(NOT BUFFRX_MIC_MONO_WIRING_AT EQUAL -1)
+  set(BUFFRX_MIC_MONO_WIRING_OK 1)
+endif()
+add_executable(buffrx-mic-mono-tests tests/mic_mono_tests.cpp)
+target_include_directories(buffrx-mic-mono-tests PRIVATE
+  "${BUFFRX_RUNTIME}/include"
+  "${BUFFRX_RUNTIME}/include/libobs"
+)
+target_compile_definitions(buffrx-mic-mono-tests PRIVATE
+  BUFFRX_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  BUFFRX_MIC_MONO_WIRING_OK=${BUFFRX_MIC_MONO_WIRING_OK}
+)
+target_link_directories(buffrx-mic-mono-tests PRIVATE "${BUFFRX_RUNTIME}/lib")
+target_link_libraries(buffrx-mic-mono-tests PRIVATE obs)
+
+# HDR thumbnail conversion through real swscale: in-memory frames, FFmpeg runtime headers/import libs.
+add_executable(buffrx-hdr-thumbnail-tests tests/hdr_thumbnail_main.cpp src/engine/media_color.cpp)
+target_include_directories(buffrx-hdr-thumbnail-tests PRIVATE
+  "${BUFFRX_RUNTIME}/include/ffmpeg"
+  "${CMAKE_SOURCE_DIR}/src"
+)
+target_link_directories(buffrx-hdr-thumbnail-tests PRIVATE "${BUFFRX_RUNTIME}/lib")
+target_link_libraries(buffrx-hdr-thumbnail-tests PRIVATE avutil swscale)
 endif()
 
 enable_testing()
-foreach(check IN ITEMS buffrx-tests buffrx-display-tests buffrx-ui-present-tests buffrx-canvas-tests)
+foreach(check IN ITEMS buffrx-tests buffrx-display-tests buffrx-multi-monitor-tests buffrx-ui-present-tests buffrx-canvas-tests)
   add_test(NAME ${check} COMMAND ${check})
   set_tests_properties(${check} PROPERTIES TIMEOUT 180)
   # Tests-only binaries can run without copying toolchain DLLs into a staged runtime.

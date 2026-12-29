@@ -8,14 +8,26 @@ type Job = Box<dyn FnOnce(bool) + Send + 'static>;
 /// Four workers: enough that a seek and a thumbnail do not wait on each other, few enough that a scrub never starts a crowd.
 const WORKERS: usize = 4;
 
-static SENDER: OnceLock<mpsc::SyncSender<Job>> = OnceLock::new();
+type Lane = OnceLock<mpsc::SyncSender<Job>>;
 
-/// Runs `job` on one of the pool's workers, in arrival order, or rejects it immediately when the queue is full.
+static VIDEO: Lane = OnceLock::new();
+static IMAGES: Lane = OnceLock::new();
+
+/// Runs `job` on one of the video workers, in the order the requests arrived.
 pub fn run(job: impl FnOnce(bool) + Send + 'static) {
-    let sender = SENDER.get_or_init(|| {
+    send(&VIDEO, WORKERS, Box::new(job));
+}
+
+/// Stills and thumbnails have a queue of their own, so a filmstrip never stands in front of the video.
+pub fn run_image(job: impl FnOnce(bool) + Send + 'static) {
+    send(&IMAGES, 2, Box::new(job));
+}
+
+fn send(lane: &Lane, workers: usize, job: Job) {
+    let sender = lane.get_or_init(|| {
         let (sender, receiver) = mpsc::sync_channel::<Job>(32);
         let receiver = Arc::new(Mutex::new(receiver));
-        for _ in 0..WORKERS {
+        for _ in 0..workers {
             let receiver = receiver.clone();
             std::thread::spawn(move || loop {
                 // The lock is released as soon as a job is taken, so the other workers wait only for the hand-over.
@@ -31,8 +43,8 @@ pub fn run(job: impl FnOnce(bool) + Send + 'static) {
         }
         sender
     });
-    match sender.try_send(Box::new(job)) {
-        Ok(()) => {},
+    match sender.try_send(job) {
+        Ok(()) => {}
         Err(mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job)) => job(false),
     }
 }

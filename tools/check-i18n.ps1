@@ -59,7 +59,7 @@ function Decode-Js([string]$text) {
 
 function Placeholders([string]$text) {
   $set = @()
-  foreach ($m in [regex]::Matches($text, '\{(\d+)\}')) { $set += $m.Groups[1].Value }
+  foreach ($m in [regex]::Matches($text, '\{([a-zA-Z0-9_]+)\}')) { $set += $m.Groups[1].Value }
   return ($set | Sort-Object -Unique) -join ','
 }
 

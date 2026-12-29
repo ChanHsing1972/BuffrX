@@ -45,13 +45,13 @@ export function language(): Language {
 
 /** A display string: English in, the current language out. */
 export function t(english: string): string {
-  return current === 'zh-CN' ? (dictionary[english] ?? english) : english
+  return current === 'zh-CN' && Object.hasOwn(dictionary, english) ? dictionary[english] : english
 }
 
 /** A sentence with {0}, {1} placeholders; the translation may reorder them. */
 export function tf(english: string, values: Record<string, string | number>): string {
   let out = t(english)
-  for (const [key, value] of Object.entries(values)) out = out.replaceAll(`{${key}}`, String(value))
+  for (const [key, value] of Object.entries(values)) out = out.replaceAll(`{${key}}`, () => String(value))
   return out
 }
 

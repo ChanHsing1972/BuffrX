@@ -232,6 +232,7 @@ public:
 
   ~PipeServer() { stop(); }
 
+  // Picks the commands that can take minutes (a Timeline save). They queue for a worker of their own.
   bool start(const std::string& name, FrameHandler on_frame, CloseHandler on_close, BusyHandler on_busy = {},
              BackgroundCommand background_command = {}) {
     if (running_) return false;
@@ -254,6 +255,7 @@ public:
     // slot busy with a slow command is an instance no client can reach, and four slow commands
     // leave the server answering nobody while the engine is perfectly alive.
     start_workers(kWorkers, pending_);
+    start_workers(1, long_);
     if (background_command_) start_workers(1, background_);
     broadcaster_ = std::thread([this] {
       while (true) {
@@ -295,6 +297,8 @@ public:
       // Queued thumbnails have no reader after shutdown; finish the ordinary commands already asked for.
       background_.jobs.clear();
       background_.bytes = 0;
+      long_.jobs.clear();
+      long_.bytes = 0;
     }
     pending_ready_.notify_all();
     pending_room_.notify_all();
@@ -620,7 +624,7 @@ private:
   void hand_to_worker(int client, const std::string& payload) {
     bool background = false;
     if (background_command_) guarded("a background command classifier", [&] { background = background_command_(payload); });
-    PendingQueue& queue = background ? background_ : pending_;
+    PendingQueue& queue = payload.find("\"timeline.save\"") != std::string::npos ? long_ : (background ? background_ : pending_);
     {
       std::unique_lock<std::mutex> lock(pending_mutex_);
       const bool room = pending_room_.wait_for(lock, std::chrono::seconds(2), [&] {
@@ -739,6 +743,7 @@ private:
   // Independently bounded queues leave the ordinary workers available during media generation.
   PendingQueue pending_{kMaxPendingCommands, kMaxPendingBytes, 0, {}};
   PendingQueue background_{32, kMaxFrameBytes, 0, {}};
+  PendingQueue long_{32, kMaxFrameBytes, 0, {}};
   std::mutex pending_mutex_;
   std::condition_variable pending_ready_;
   std::condition_variable pending_room_;

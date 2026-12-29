@@ -20,6 +20,10 @@
 
 namespace bx {
 
+inline bool pipeline_rebuild_allowed(bool rebuild_outputs, bool recording_busy, bool save_busy) {
+  return !rebuild_outputs || (!recording_busy && !save_busy);
+}
+
 // Decoding thumbnails and waveform data may hold the media lock for several seconds. Keep these
 // requests on the media worker so they do not delay opening, listing or saving footage.
 inline bool command_is_background_media(const std::string& command) {

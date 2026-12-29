@@ -97,9 +97,23 @@ $compilerSignature = Get-AuthenticodeSignature -LiteralPath $iscc
 if ($compilerSignature.Status -ne 'Valid' -or $compilerSignature.SignerCertificate.Subject -notlike 'CN=Pyrsys B.V.,*') {
   throw 'the staged Inno compiler does not have a valid Pyrsys signature'
 }
-$chinese = Get-InstallerFile -Name 'ChineseSimplified.isl' -Url $chineseUrl -Sha256 $chineseSha
-Copy-Item -LiteralPath $chinese -Destination (Join-Path (Split-Path $iscc) 'Languages\ChineseSimplified.isl') -Force
-# CI and the installer tests only need the compiler and its language files.
+# Inno's Simplified Chinese language file is distributed separately from the compiler.
+$language = Join-Path $files 'ChineseSimplified.isl'
+$languageSha = '7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278'
+if (-not (Test-Path -LiteralPath $language)) {
+  $url = 'https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl'
+  & curl.exe -fL --retry 3 --silent --show-error $url -o "$language.partial"
+  if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath "$language.partial" -Algorithm SHA256).Hash -ne $languageSha) {
+    throw 'Could not obtain the pinned Simplified Chinese installer language file.'
+  }
+  Move-Item -LiteralPath "$language.partial" -Destination $language
+}
+if ((Get-FileHash -LiteralPath $language -Algorithm SHA256).Hash -ne $languageSha) {
+  throw 'ChineseSimplified.isl hash mismatch'
+}
+Copy-Item -LiteralPath $language -Destination (Join-Path (Split-Path $iscc) 'Languages\ChineseSimplified.isl') -Force
+
+# CI and the installer tests only need the compiler.
 if ($StageToolsOnly) { return }
 
 $src = Join-Path $root (Join-Path $OutDir ('BuffrX-' + $Version))
@@ -111,8 +125,12 @@ $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 if (-not $checkRoot.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'invalid installer check directory' }
 New-Item -ItemType Directory -Path $checkRoot | Out-Null
 $previousDataRoot = $env:BUFFRX_DATA_ROOT
+$previousPipe = $env:BUFFRX_PIPE
+$previousRuntimeRoot = $env:BUFFRX_RUNTIME_ROOT
 try {
   $env:BUFFRX_DATA_ROOT = $checkRoot
+  $env:BUFFRX_PIPE = 'buffrx-installer-smoke-' + [guid]::NewGuid().ToString('N')
+  Remove-Item Env:\BUFFRX_RUNTIME_ROOT -ErrorAction SilentlyContinue
   $stdout = Join-Path $checkRoot 'smoke.out'
   $stderr = Join-Path $checkRoot 'smoke.err'
   $engine = Join-Path $src 'bin\64bit\buffrx-engine.exe'
@@ -124,6 +142,8 @@ try {
   }
 } finally {
   $env:BUFFRX_DATA_ROOT = $previousDataRoot
+  $env:BUFFRX_PIPE = $previousPipe
+  $env:BUFFRX_RUNTIME_ROOT = $previousRuntimeRoot
   Remove-Item -LiteralPath $checkRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 

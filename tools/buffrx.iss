@@ -1,4 +1,4 @@
-; BuffrX installer (Inno Setup 6). Built by tools/installer.ps1; never edited per release.
+﻿; BuffrX installer (Inno Setup 6). Built by tools/installer.ps1; never edited per release.
 ;
 ; Installs for the current user, by default to %LOCALAPPDATA%\Programs\BuffrX, without asking for elevation.
 ; The folder can be changed on the wizard's own page. Uninstall removes the program only - the data root
@@ -81,7 +81,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; manifest.json and SHA256SUMS.txt verify a zip download; nothing reads them from an installed copy.
-Source: "{#Src}\*"; DestDir: "{app}"; Excludes: "manifest.json,SHA256SUMS.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\*"; DestDir: "{app}"; Excludes: "manifest.json,SHA256SUMS.txt"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
 Source: "{#WebView2}"; Flags: dontcopy
 
 [Icons]
