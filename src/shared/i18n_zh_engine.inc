@@ -103,3 +103,8 @@
 {"The capture froze. The buffer starts again when it answers.", "捕获已卡死，恢复画面后将自动启动缓冲。"},
 {"Buffer stopped", "缓冲已停止"},
 {"Game released so it stays responsive. Start the buffer again.", "已解除游戏捕获以保持游戏响应。请重新启动缓冲。"},
+{"Capturing {0}", "正在捕获 {0}"},
+{"Clips go to its own folder", "片段将保存到该游戏的专属文件夹"},
+{"Replay buffer is running", "回放缓冲正在运行"},
+{"The game closed", "游戏已关闭"},
+{"Capturing the display until you pick another", "选择其他目标前将继续捕获屏幕"},
